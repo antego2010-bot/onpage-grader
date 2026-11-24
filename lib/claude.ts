@@ -31,7 +31,28 @@ export function extractJSON(text: string): any {
   catch { throw new ClaudeError("Claude's answer couldn't be read. Run again.", "invalid_json", 502); }
 }
 
-export async function askJSON(key: string, model: string, prompt: string, opts: { webSearch?: number; maxTokens?: number } = {}): Promise<{ json: any; sources: Source[]; searches: number }> {
+/** Best-effort repair of JSON truncated mid-way: cut back to the last complete value and close open brackets. */
+export function repairJSON(text: string): any | null {
+  const t = text.replace(/```(?:json)?/g, "");
+  const start = t.indexOf("{"); if (start < 0) return null;
+  const s = t.slice(start);
+  for (let cut = s.length; cut > 0; ) {
+    cut = Math.max(s.lastIndexOf("},", cut - 1), s.lastIndexOf("],", cut - 1), s.lastIndexOf("\",", cut - 1));
+    if (cut <= 0) break;
+    const head = s.slice(0, cut + 1);
+    const stack: string[] = []; let inStr = false, esc = false;
+    for (const ch of head) {
+      if (inStr) { if (esc) esc = false; else if (ch === "\\") esc = true; else if (ch === '"') inStr = false; continue; }
+      if (ch === '"') inStr = true; else if (ch === "{" || ch === "[") stack.push(ch); else if (ch === "}" || ch === "]") stack.pop();
+    }
+    if (inStr) continue;
+    const closed = head + stack.reverse().map(c => (c === "{" ? "}" : "]")).join("");
+    try { return JSON.parse(closed); } catch { /* try an earlier cut */ }
+  }
+  return null;
+}
+
+export async function askJSON(key: string, model: string, prompt: string, opts: { webSearch?: number; maxTokens?: number } = {}): Promise<{ json: any; sources: Source[]; searches: number; truncated?: boolean }> {
   const tools = opts.webSearch ? [{ type: "web_search_20250305", name: "web_search", max_uses: opts.webSearch }] : undefined;
   const messages: any[] = [{ role: "user", content: prompt }];
   const sources = new Map<string, Source>(); let searches = 0; let text = "";
@@ -50,7 +71,12 @@ export async function askJSON(key: string, model: string, prompt: string, opts: 
       else if (c.type === "web_search_tool_result" && Array.isArray(c.content)) c.content.forEach((r: any) => { if (r.url && !sources.has(r.url)) sources.set(r.url, { url: r.url, title: r.title || r.url }); });
     }
     if (body.stop_reason === "pause_turn") { messages.push({ role: "assistant", content: body.content }); text = ""; continue; }
-    if (body.stop_reason === "max_tokens") throw new ClaudeError("Claude's answer was cut off. Try a shorter draft or run again.", "max_tokens", 502);
+    if (body.stop_reason === "max_tokens") {
+      // Salvage what we can: close the JSON at the last complete array item.
+      const fixed = repairJSON(text);
+      if (fixed) return { json: fixed, sources: [...sources.values()], searches, truncated: true };
+      throw new ClaudeError("Claude's answer was cut off. Run again.", "max_tokens", 502);
+    }
     break;
   }
   return { json: extractJSON(text), sources: [...sources.values()], searches };

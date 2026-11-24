@@ -5,9 +5,13 @@ import { getJSON, putJSON, sitePath } from "./store";
 export type IndexPage = { u: string; t: string; d: string; s: string; w: number; b: ReturnType<typeof compactBlocks> };
 export type SiteIndex = {
   domain: string; status: "crawling" | "ready" | "failed"; error?: string;
-  startedAt: string; crawledAt: string; cap: number;
+  startedAt: string; crawledAt: string; cap: number; sections?: string[]; partial?: boolean;
   urls: string[]; next: number; failed: number; pages: IndexPage[];
 };
+
+// Index sizes users can choose. Crawling itself uses no Moz or Claude calls.
+export const SIZES = [500, 1000, 2500, 5000];
+export const MIN_USABLE = 300; // an index becomes usable for reviews once this many pages are in
 
 export const MAX_AGE_DAYS = 30;
 const SKIP_EXT = /\.(pdf|jpe?g|png|gif|webp|svg|zip|mp4|mp3|xml|json|txt|css|js|ico|csv|xlsx?|docx?|pptx?)$/i;
@@ -15,11 +19,19 @@ const SKIP_PATH = /\/(tag|tags|category|categories|author|authors|page\/\d+|feed
 
 // Site presets: which paths count as content worth indexing.
 const PRESETS: Record<string, { include?: RegExp; exclude?: RegExp; cap: number }> = {
-  "moz.com": { include: /^\/(blog|learn|beginners-guide-to-[a-z0-9-]+|products)(\/|$)/, exclude: /^\/(community|blog\/category|blog\/author)(\/|$)/, cap: 2500 },
+  // Same scope as the Moz keyword cannibalization library: full blog archive, Learn, Beginner's Guides, products; no /community.
+  "moz.com": { include: /^\/(blog|learn|beginners-guide-to-[a-z0-9-]+|products)(\/|$)/, exclude: /^\/(community|blog\/category|blog\/author)(\/|$)/, cap: 5000 },
 };
 export const presetFor = (domain: string) => PRESETS[domain] || { cap: 500 };
+export const capFor = (domain: string, requested?: number) => {
+  const n = SIZES.includes(Number(requested)) ? Number(requested) : presetFor(domain).cap;
+  return Math.min(5000, n);
+};
+/** "/blog/, /guides" → ["/blog", "/guides"] */
+export const parseSections = (raw: unknown): string[] => (Array.isArray(raw) ? raw : String(raw || "").split(/[,\s]+/))
+  .map(x => String(x).trim()).filter(Boolean).map(x => "/" + x.replace(/^https?:\/\/[^/]+/i, "").replace(/^\/+|\/+$/g, "")).filter(x => x !== "/").slice(0, 20);
 
-export const isFresh = (s: SiteIndex | null) => !!s && s.status === "ready" && (Date.now() - Date.parse(s.crawledAt)) / 864e5 < MAX_AGE_DAYS;
+export const isFresh = (s: SiteIndex | null) => !!s && s.status === "ready" && !s.partial && (Date.now() - Date.parse(s.crawledAt)) / 864e5 < MAX_AGE_DAYS;
 
 async function robots(domain: string) {
   const out = { disallow: [] as string[], sitemaps: [] as string[] };
@@ -80,9 +92,13 @@ function mockIndex(domain: string): SiteIndex {
   return { domain, status: "ready", startedAt: now, crawledAt: now, cap: 3, urls: pages.map(p => p.u), next: pages.length, failed: 0, pages };
 }
 
-export async function startCrawl(domain: string): Promise<SiteIndex> {
+export async function startCrawl(domain: string, opts: { cap?: number; sections?: string[]; priority?: string[] } = {}): Promise<SiteIndex> {
   if (process.env.MOCK === "1") { const m = mockIndex(domain); await putJSON(sitePath(domain, "index.json"), m); await putJSON(sitePath(domain, "crawl.json"), { ...m, pages: [] }); return m; }
   const preset = presetFor(domain);
+  const cap = capFor(domain, opts.cap);
+  const sections = opts.sections || [];
+  const inSections = (p: string) => !sections.length || sections.some(sec => p === sec || p.startsWith(sec + "/"));
+  const priority = new Map((opts.priority || []).map((u, i) => [u, i]));
   const rb = await robots(domain);
   let found = await sitemapUrls(domain, rb.sitemaps);
   if (!found.length) found = (await homepageLinks(domain)).map(loc => ({ loc, lastmod: "" }));
@@ -91,22 +107,23 @@ export async function startCrawl(domain: string): Promise<SiteIndex> {
     .filter(x => { try { const u = new URL(x.loc); return normHost(u.hostname) === domain; } catch { return false; } })
     .map(x => ({ path: normPath(x.loc), lastmod: x.lastmod }))
     .filter(x => x.path && !SKIP_EXT.test(x.path) && !SKIP_PATH.test(x.path) && !disallowed(x.path, rb.disallow))
-    .filter(x => (!preset.include || preset.include.test(x.path)) && (!preset.exclude || !preset.exclude.test(x.path)))
+    .filter(x => (sections.length ? inSections(x.path) : (!preset.include || preset.include.test(x.path))) && (!preset.exclude || !preset.exclude.test(x.path)))
     .filter(x => { if (seen.has(x.path)) return false; seen.add(x.path); return true; })
-    .sort((a, b) => (b.lastmod || "").localeCompare(a.lastmod || ""))
-    .slice(0, preset.cap)
+    // pages that rank (Moz) first, then most recently updated
+    .sort((a, b) => (priority.has(a.path) ? priority.get(a.path)! : 1e9) - (priority.has(b.path) ? priority.get(b.path)! : 1e9) || (b.lastmod || "").localeCompare(a.lastmod || ""))
+    .slice(0, cap)
     .map(x => x.path);
-  const state: SiteIndex = { domain, status: urls.length ? "crawling" : "failed", error: urls.length ? undefined : "No content URLs found (no sitemap and no links on the homepage).", startedAt: new Date().toISOString(), crawledAt: "", cap: preset.cap, urls, next: 0, failed: 0, pages: [] };
+  const state: SiteIndex = { domain, status: urls.length ? "crawling" : "failed", error: urls.length ? undefined : (sections.length ? "No URLs in those sections were found in the sitemap." : "No content URLs found (no sitemap and no links on the homepage)."), startedAt: new Date().toISOString(), crawledAt: "", cap, sections, urls, next: 0, failed: 0, pages: [] };
   await putJSON(sitePath(domain, "crawl.json"), state);
   return state;
 }
 
 /** Crawl the next batch within a time budget; saves progress so the next call resumes. */
-export async function crawlStep(domain: string, budgetMs = 45_000): Promise<SiteIndex> {
+export async function crawlStep(domain: string, budgetMs = 45_000, restart?: { cap?: number; sections?: string[]; priority?: string[] }): Promise<SiteIndex> {
   // A new crawl is written to crawl.json and only replaces index.json when complete, so the old index stays usable meanwhile.
   let state = await getJSON<SiteIndex>(sitePath(domain, "crawl.json"), 0);
   const stale = state && state.status === "crawling" && Date.now() - Date.parse(state.startedAt) > 3 * 864e5;
-  if (!state || state.status !== "crawling" || stale) state = await startCrawl(domain);
+  if (restart || !state || state.status !== "crawling" || stale) state = await startCrawl(domain, restart || (state ? { cap: state.cap, sections: state.sections } : {}));
   if (state.status !== "crawling") return state;
   const t0 = Date.now();
   while (state.next < state.urls.length && Date.now() - t0 < budgetMs) {
@@ -124,7 +141,11 @@ export async function crawlStep(domain: string, budgetMs = 45_000): Promise<Site
   }
   if (state.next >= state.urls.length) {
     state.status = "ready"; state.crawledAt = new Date().toISOString();
-    await putJSON(sitePath(domain, "index.json"), { ...state, urls: [] });
+    await putJSON(sitePath(domain, "index.json"), { ...state, urls: [], partial: false });
+  } else if (state.pages.length >= MIN_USABLE) {
+    // First crawl of a site: publish a partial index so reviews can start while the rest is crawled.
+    const current = await getJSON<SiteIndex>(sitePath(domain, "index.json"), 0);
+    if (!current || current.partial) await putJSON(sitePath(domain, "index.json"), { ...state, urls: [], status: "ready", partial: true, crawledAt: new Date().toISOString() });
   }
   await putJSON(sitePath(domain, "crawl.json"), state.status === "ready" ? { ...state, pages: [], urls: [] } : state);
   return state;
@@ -139,11 +160,12 @@ export async function getCrawl(domain: string): Promise<SiteIndex | null> {
 }
 
 export function siteSummary(index: SiteIndex | null, crawl: SiteIndex | null) {
-  const crawling = crawl && crawl.status === "crawling" ? { done: crawl.next, total: crawl.urls.length, pages: crawl.pages.length, startedAt: crawl.startedAt } : null;
+  const crawling = crawl && crawl.status === "crawling" ? { done: crawl.next, total: crawl.urls.length, pages: crawl.pages.length, startedAt: crawl.startedAt, cap: crawl.cap } : null;
   const failed = crawl && crawl.status === "failed" ? crawl.error || "Crawl failed" : null;
   return {
-    ready: !!index && index.status === "ready", fresh: isFresh(index),
+    ready: !!index && index.status === "ready", fresh: isFresh(index), partial: !!(index && index.partial),
     pages: index ? index.pages.length : 0, crawledAt: index ? index.crawledAt : null,
+    cap: index ? index.cap : crawl ? crawl.cap : null, sections: (index && index.sections) || (crawl && crawl.sections) || [],
     crawling, failed,
   };
 }

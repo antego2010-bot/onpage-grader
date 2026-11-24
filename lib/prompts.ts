@@ -61,25 +61,8 @@ Reply with only JSON:
 
 const SUMMARY = (ids: string[]) => `"summary":{${ids.map(i => `"${i}":{"status":"strong|mixed|needs work","headline":"max 16 words: the overall verdict for this section, plain language"}`).join(",")}},`;
 
-export function valueTrustPrompt(ctx: any) {
-  const web = ctx.webSearch;
-  return `${voice(ctx)}
-
-TASK: Review UNIQUE VALUE and EVIDENCE & TRUST.
-Factors to cover (use these exact ids):
-- info_gain: Compare the draft with the FULL TEXT of the top-ranking pages below. Name concretely what every ranking page covers that the draft repeats (commodity), what the ranking pages cover that the draft misses, and what only the draft offers. Also check it doesn't simply restate existing ${ctx.brand} pages listed.
-- experience: first-hand experience, ${ownData(ctx)}, tests, screenshots of real work. Point to generic passages that could become "here's what we saw when…".
-- asset: would a net-new asset make this one of a kind (interactive tool, template, checklist, calculator, dataset, video walkthrough, Claude skill, downloadable)? Only suggest assets that fit the topic and audience. Example of the bar: Moz's keyword cannibalization article shipped with a working cannibalization checker built on the Moz API.
-- evidence: claims stated as fact without support; numbers without sources; places where a recent study, stat, or a known expert's published quote would strengthen the point.
-- specificity: vague or hedged statements ("many experts say", "it can help") that should become concrete and checkable.
-- freshness: outdated facts, years, product features or interfaces; statements that are wrong or easily disproved. Today is ${today()}.
-- tone: promotional passages that pitch instead of help.
-- author: does the author's own expertise show in the writing?
-${web ? `
-WEB SEARCH: You have a web_search tool. Use it (up to ${web} searches) to find REAL, current sources for the most important evidence gaps and to check claims that look outdated or wrong. For each evidence item, set "source_url" ONLY to a URL you actually found in search results, with the exact figure/quote it supports in "source_quote". If you couldn't find one, leave both empty and describe what to look for.` : `
-No web access: name a source organisation/domain only if you're confident it exists; leave source_url empty.`}
-
-CONTEXT
+function valueContext(ctx: any) {
+  return `CONTEXT
 Topic: ${ctx.u.topic} · Content type: ${ctx.u.content_type} · Audience: ${ctx.u.audience}
 ${serpBrief(ctx.serp)}
 
@@ -88,18 +71,58 @@ ${competitorBrief(ctx.competitors)}
 Existing ${ctx.brand} pages on similar topics: ${(ctx.siteMatches || []).map((m: any) => `${m.u} — ${m.t}`).join(" | ") || "none found"}
 
 DRAFT (block ids in brackets; links shown as markdown):
-${ctx.draftText}
+${ctx.draftText}`;
+}
 
-Reply with only JSON (no prose before or after):
-{${SUMMARY(["value", "trust"])}
- "working":[{"factor":"info_gain|experience|asset|evidence|specificity|freshness|tone|author","point":"what is working and why it matters","quote":"exact short quote or empty","block":"B12 or empty"}],
- "opportunities":[{"factor":"...","priority":"high|medium|low","block":"B12 or empty","quote":"exact short quote","issue":"what's wrong, 1-2 sentences","suggestion":"the concrete fix, 1-3 sentences"}],
+export function valuePrompt(ctx: any) {
+  return `${voice(ctx)}
+
+TASK: Review UNIQUE VALUE ("value" section).
+Factors to cover (use these exact ids):
+- info_gain: Compare the draft with the FULL TEXT of the top-ranking pages below. Name concretely what every ranking page covers that the draft repeats (commodity), what the ranking pages cover that the draft misses, and what only the draft offers. Also check it doesn't simply restate existing ${ctx.brand} pages listed.
+- experience: first-hand experience, ${ownData(ctx)}, tests, screenshots of real work. Point to generic passages that could become "here's what we saw when…".
+- asset: would a net-new asset make this one of a kind (interactive tool, template, checklist, calculator, dataset, video walkthrough, Claude skill, downloadable)? Only suggest assets that fit the topic and audience. Example of the bar: Moz's keyword cannibalization article shipped with a working cannibalization checker built on the Moz API.
+
+${valueContext(ctx)}
+
+Reply with only JSON (no prose before or after). Keep each text field short (1-3 sentences):
+{${SUMMARY(["value"])}
+ "working":[{"factor":"info_gain|experience|asset","point":"what is working and why it matters","quote":"exact short quote or empty","block":"B12 or empty"}],
+ "opportunities":[{"factor":"info_gain|experience|asset","priority":"high|medium|low","block":"B12 or empty","quote":"exact short quote","issue":"what's wrong, 1-2 sentences","suggestion":"the concrete fix, 1-3 sentences"}],
  "unique_points":["things this draft offers that the ranking pages don't (max 6, short)"],
  "commodity_points":["things this draft says that the ranking pages already say (max 6, short)"],
  "missing_points":["important things most ranking pages cover that the draft doesn't (max 6, short)"],
- "evidence":[{"block":"B12","claim":"exact quote of the unsupported claim","need":"stat|study|source link|expert quote|example|screenshot","suggestion":"what to add, concretely","source_name":"organisation, report or person","source_domain":"their domain","source_url":"URL found via search, else empty","source_quote":"the exact figure or quote from that source, else empty"}],
  "assets":[{"type":"tool|template|checklist|calculator|dataset|video|skill|download|interactive","title":"working title","what":"what it does for the reader, 1-2 sentences","why_unique":"why no ranking page has this","effort":"low|medium|high","moz_api":"which Moz API data could power it, or empty"}]}
-Give 2-10 evidence items, 0-3 assets, and as many opportunities as are genuinely useful (typically 8-16).`;
+Give 0-3 assets and as many opportunities as are genuinely useful (typically 4-8).`;
+}
+
+export function trustPrompt(ctx: any) {
+  const web = ctx.webSearch;
+  return `${voice(ctx)}
+
+TASK: Review EVIDENCE & TRUST ("trust" section).
+Factors to cover (use these exact ids):
+- evidence: claims stated as fact without support; numbers without sources; places where a recent study, stat, or a known expert's published quote would strengthen the point.
+- specificity: vague or hedged statements ("many experts say", "it can help") that should become concrete and checkable.
+- freshness: outdated facts, years, product features or interfaces; statements that are wrong or easily disproved. Today is ${today()}.
+- tone: promotional passages that pitch instead of help.
+- author: does the author's own expertise show in the writing?
+${web ? `
+WEB SEARCH: You have a web_search tool. Use it (up to ${web} searches) to find REAL, current sources for the most important evidence gaps and to check claims that look outdated or wrong. Don't narrate your searches; go straight to the JSON when done. For each evidence item, set "source_url" ONLY to a URL you actually found in search results, with the exact figure/quote it supports in "source_quote". If you couldn't find one, leave both empty and describe what to look for.` : `
+No web access: name a source organisation/domain only if you're confident it exists; leave source_url empty.`}
+
+CONTEXT
+Topic: ${ctx.u.topic} · Content type: ${ctx.u.content_type} · Audience: ${ctx.u.audience}
+
+DRAFT (block ids in brackets; links shown as markdown):
+${ctx.draftText}
+
+Reply with only JSON (no prose before or after). Keep each text field short (1-3 sentences):
+{${SUMMARY(["trust"])}
+ "working":[{"factor":"evidence|specificity|freshness|tone|author","point":"what is working and why it matters","quote":"exact short quote or empty","block":"B12 or empty"}],
+ "opportunities":[{"factor":"evidence|specificity|freshness|tone|author","priority":"high|medium|low","block":"B12 or empty","quote":"exact short quote","issue":"what's wrong, 1-2 sentences","suggestion":"the concrete fix, 1-3 sentences"}],
+ "evidence":[{"block":"B12","claim":"exact quote of the unsupported claim","need":"stat|study|source link|expert quote|example|screenshot","suggestion":"what to add, concretely","source_name":"organisation, report or person","source_domain":"their domain","source_url":"URL found via search, else empty","source_quote":"the exact figure or quote from that source, else empty"}]}
+Give 2-10 evidence items and as many opportunities as are genuinely useful (typically 5-10).`;
 }
 
 export function intentStructurePrompt(ctx: any) {
@@ -214,7 +237,7 @@ TASK: This is an OLDER article being refreshed. It was originally published ${ct
 Rules:
 - Google's helpful-content guidance warns against changing dates or adding/removing content just to look fresh. A refresh must add real substance. Say honestly if a light refresh is enough.
 - The most valuable updates are "net-new" information that doesn't exist anywhere online yet: original data from ${ownData(ctx)}, original tests or experiments, anonymised customer examples, quotes from in-house experts, before/after case studies, surveys. Be concrete: say exactly what to collect, how (which data, roughly how many keywords/sites, what to compare), and what finding it could produce. Never invent the result.
-${web ? `- Use the web_search tool (up to ${web} searches) to find what has actually changed in this topic since the publish date (product launches, Google announcements, new studies). Every "changed" item must cite a source_url you found; if you couldn't confirm something, leave it out.` : `- For "what's changed", use what you know up to your knowledge cutoff and the hints in the current top-ranking pages; flag every item for the writer to verify.`}
+${web ? `- Use the web_search tool (up to ${web} searches) to find what has actually changed (don't narrate your searches; go straight to the JSON when done) in this topic since the publish date (product launches, Google announcements, new studies). Every "changed" item must cite a source_url you found; if you couldn't confirm something, leave it out.` : `- For "what's changed", use what you know up to your knowledge cutoff and the hints in the current top-ranking pages; flag every item for the writer to verify.`}
 - Use the page's current rankings (if given) to find sections worth strengthening: keywords in positions 11-20 are the quickest wins.
 
 CONTEXT
@@ -237,9 +260,10 @@ Give 3-6 net_new ideas, every outdated item you can find, and 2-6 changed items.
 
 export const TASKS: Record<string, { build: (ctx: any) => string; web?: boolean; maxTokens?: number }> = {
   understand: { build: understandPrompt, maxTokens: 2000 },
-  value_trust: { build: valueTrustPrompt, web: true, maxTokens: 14000 },
-  intent_structure: { build: intentStructurePrompt, maxTokens: 14000 },
+  value: { build: valuePrompt, maxTokens: 16000 },
+  trust: { build: trustPrompt, web: true, maxTokens: 24000 },
+  intent_structure: { build: intentStructurePrompt, maxTokens: 20000 },
   links: { build: linksPrompt, maxTokens: 8000 },
   inbound: { build: inboundPrompt, maxTokens: 6000 },
-  refresh: { build: refreshPrompt, web: true, maxTokens: 10000 },
+  refresh: { build: refreshPrompt, web: true, maxTokens: 24000 },
 };
