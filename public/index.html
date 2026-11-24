@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>On-page grader tool for SEO &amp; AI Search</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg: #f4f6fa; --surface: #ffffff; --ink: #0e1a33; --muted: #5b6782; --line: #dfe4ee;
+  --accent: #1f5fd6; --accent-soft: #e6eefc; --navy: #0b1a3a;
+  --good: #1b7f55; --good-soft: #e3f4ec; --warn: #a86a00; --warn-soft: #fbf0d9;
+  --bad: #c23b3b; --bad-soft: #fbe6e6; --claude: #b4532a; --claude-soft: #f8eae2;
+  --mark: #fff1b8;
+  --font-display: "Archivo", "Arial Narrow", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0c1220; --surface: #141c2e; --ink: #e7ecf6; --muted: #9aa6c0; --line: #27324a;
+    --accent: #6c9cff; --accent-soft: #1b2a4d; --navy: #050a16;
+    --good: #5fd19e; --good-soft: #143326; --warn: #f0b952; --warn-soft: #3a2c10;
+    --bad: #ff8a8a; --bad-soft: #3d1a1d; --claude: #f0a07a; --claude-soft: #3a2218; --mark: #4a3d10;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--ink); font-family: var(--font-body); font-size: 14px; line-height: 1.45; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; margin: 0; letter-spacing: -0.01em; }
+h2 { font-size: 17px; }
+h3 { font-size: 14.5px; }
+.muted { color: var(--muted); }
+.small { font-size: 12.5px; }
+mark { background: var(--mark); color: inherit; padding: 0 2px; border-radius: 3px; font-weight: 600; }
+
+header.top { background: var(--navy); color: #fff; padding: 14px 20px 0; position: sticky; top: 0; z-index: 20; }
+.top-row { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; justify-content: space-between; }
+.brand { display: flex; gap: 12px; align-items: center; }
+.logo { width: 34px; height: 34px; border-radius: 8px; background: #1f5fd6; display: grid; place-items: center; font-family: var(--font-display); font-weight: 800; font-size: 14px; }
+.brand h1 { font-size: 19px; font-weight: 700; }
+.brand .sub { color: #a9b8d8; font-size: 12.5px; }
+.data-status { font-size: 12.5px; color: #c9d4ec; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: #8a94a8; display: inline-block; }
+.dot.ok { background: #4cd38f; } .dot.busy { background: #f0b952; } .dot.err { background: #ff7b7b; }
+.btn-ghost { background: transparent; border: 1px solid #3a4c78; color: #fff; padding: 6px 12px; border-radius: 7px; font-weight: 500; font-size: 13px; }
+.btn-ghost:hover { background: #18294f; }
+.btn-ghost[aria-pressed="true"], .btn-ghost[aria-pressed="true"]:hover { background: #f0b952; border-color: #f0b952; color: #0b1a3a; }
+.demo-pill { background: #f0b952; color: #0b1a3a; font-weight: 600; padding: 3px 10px; border-radius: 999px; font-size: 12px; }
+nav.tabs { display: flex; gap: 4px; margin-top: 12px; overflow-x: auto; }
+nav.tabs a { color: #c9d4ec; padding: 10px 16px; border-radius: 8px 8px 0 0; font-weight: 600; white-space: nowrap; }
+nav.tabs a:hover { text-decoration: none; background: #18294f; }
+nav.tabs a[aria-current="page"] { background: var(--bg); color: var(--ink); }
+nav.tabs .count { font-weight: 500; opacity: .7; margin-left: 4px; font-size: 12px; }
+
+main { padding: 18px 20px 40px; max-width: 1500px; margin: 0 auto; display: grid; gap: 14px; }
+section.view { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+section.view[hidden] { display: none; }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
+.pad { padding: 14px 16px; }
+.notice { border: 1px solid var(--line); background: var(--surface); border-radius: 10px; padding: 12px 14px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.notice.err { border-color: var(--bad); background: var(--bad-soft); }
+.notice.warn { border-color: var(--warn); background: var(--warn-soft); }
+.notice.claude { border-color: var(--claude); background: var(--claude-soft); }
+.notice p { margin: 0; flex: 1 1 300px; }
+
+.grid2 { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 14px; }
+@media (max-width: 960px) { .grid2 { grid-template-columns: minmax(0, 1fr); } }
+.drop { border: 2px dashed var(--line); border-radius: 12px; padding: 26px 18px; text-align: center; display: grid; gap: 8px; place-items: center; background: var(--bg); transition: border-color .15s, background .15s; }
+.drop.over { border-color: var(--accent); background: var(--accent-soft); }
+.drop strong { font-family: var(--font-display); font-size: 16px; }
+.or { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; margin: 12px 0; }
+.or::before, .or::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+.field { display: grid; gap: 4px; }
+.field label { font-size: 11.5px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .03em; }
+.field .hint { font-size: 12px; color: var(--muted); }
+input[type="text"], input[type="url"], input[type="search"], select, textarea { background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 8px 10px; width: 100%; min-width: 0; }
+textarea { resize: vertical; min-height: 120px; }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.row.end { justify-content: flex-end; }
+.row.between { justify-content: space-between; }
+.stack { display: grid; gap: 12px; }
+.btn { border: 1px solid var(--line); background: var(--surface); padding: 7px 13px; border-radius: 7px; font-weight: 600; }
+.btn:hover { border-color: var(--accent); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.claude { background: var(--claude); border-color: var(--claude); color: #fff; }
+.btn.small { padding: 4px 10px; font-size: 12.5px; }
+.btn:disabled { opacity: .55; cursor: default; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.stat { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; }
+.stat .k { font-size: 12px; color: var(--muted); font-weight: 500; }
+.stat .v { font-family: var(--font-display); font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.chip { border: 1px solid var(--line); background: var(--surface); padding: 4px 10px; border-radius: 999px; font-size: 13px; font-weight: 500; display: inline-flex; gap: 6px; align-items: center; }
+.chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.chip.core { border-color: var(--accent); }
+.chip .x { border: 0; background: none; padding: 0 0 0 2px; opacity: .6; font-size: 14px; line-height: 1; }
+.chip .x:hover { opacity: 1; }
+.chip .c { opacity: .7; font-variant-numeric: tabular-nums; }
+.outline { display: grid; gap: 2px; font-size: 13px; max-height: 360px; overflow: auto; }
+.outline .h2 { font-weight: 600; margin-top: 6px; }
+.outline .h3 { padding-left: 14px; color: var(--muted); }
+.pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+.pill.good { background: var(--good-soft); color: var(--good); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.neutral { background: var(--accent-soft); color: var(--accent); }
+.pill.claude { background: var(--claude-soft); color: var(--claude); }
+.pill.Product { background: #e8e2fb; color: #5a3cc4; }
+.pill.BGuide { background: var(--good-soft); color: var(--good); }
+.pill.Learn { background: var(--warn-soft); color: var(--warn); }
+.pill.Blog { background: var(--accent-soft); color: var(--accent); }
+@media (prefers-color-scheme: dark) { .pill.Product { background: #2b2350; color: #b9a6ff; } }
+.toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: space-between; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.toolbar .meta { color: var(--muted); font-size: 13px; }
+.table-wrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: 11.5px; text-transform: uppercase; letter-spacing: .03em; color: var(--muted); font-weight: 600; white-space: nowrap; background: var(--surface); }
+td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+td .t { font-weight: 600; display: block; }
+td .u { font-size: 12px; color: var(--muted); word-break: break-all; }
+.sentence { max-width: 520px; }
+.why { max-width: 300px; color: var(--muted); font-size: 12.5px; }
+tr.dim td { opacity: .55; }
+.empty { padding: 26px; text-align: center; color: var(--muted); }
+.progress { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+.spinner { width: 16px; height: 16px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; flex: none; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.bar { height: 6px; background: var(--line); border-radius: 99px; overflow: hidden; width: 160px; }
+.bar i { display: block; height: 100%; background: var(--accent); }
+.toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--navy); color: #fff; padding: 10px 16px; border-radius: 9px; font-size: 13px; z-index: 50; box-shadow: 0 6px 24px rgba(0,0,0,.25); }
+.steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.step { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; background: var(--surface); }
+.step b { font-family: var(--font-display); display: block; margin-bottom: 4px; }
+details summary { cursor: pointer; font-weight: 600; }
+tr.arow { cursor: pointer; }
+tr.arow:hover, tr.arow.open { background: var(--accent-soft); }
+tr.detail > td { background: var(--bg); padding: 14px 16px; }
+.detail-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
+.detail-grid .dcol { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; display: grid; gap: 6px; align-content: start; min-width: 0; }
+.detail-grid .dcol.wide { grid-column: 1 / -1; }
+@media (max-width: 960px) { .detail-grid { grid-template-columns: minmax(0, 1fr); } }
+.dcol p { margin: 0; }
+.dcol > .btn { justify-self: start; }
+.mix { display: flex; height: 8px; border-radius: 99px; overflow: hidden; background: var(--line); width: 140px; }
+.mix i { display: block; height: 100%; }
+.anc { display: grid; gap: 3px; font-size: 13px; }
+.sugg { border-top: 1px solid var(--line); padding: 8px 0; display: grid; gap: 3px; }
+table.mini { font-size: 12.5px; }
+table.mini th, table.mini td { padding: 6px 8px; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg button { border: 0; background: var(--surface); padding: 6px 12px; font-weight: 600; font-size: 13px; }
+.seg button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+.kbd { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+/* ---- content feedback additions ---- */
+input[type="password"] { background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 8px 10px; width: 100%; min-width: 0; }
+.check { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; }
+.check input { margin-top: 3px; flex: none; }
+.secpanel { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; display: grid; gap: 10px; }
+.secpanel .hd { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
+.secpanel h2 { font-size: 16px; }
+.secpanel .hd p { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); }
+.secnav { display: flex; gap: 8px; flex-wrap: wrap; }
+.secnav button { border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 6px 12px; font-weight: 500; font-size: 13.5px; display: inline-flex; gap: 6px; align-items: center; color: var(--ink); }
+.secnav button:hover { border-color: var(--accent); }
+.secnav button.core { border-color: var(--accent); }
+.secnav button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.secnav .b { font-size: 12px; font-weight: 500; opacity: .7; font-variant-numeric: tabular-nums; }
+.secnav .b.hi { color: var(--bad); opacity: 1; font-weight: 700; }
+.secnav button[aria-pressed="true"] .b, .secnav button[aria-pressed="true"] .b.hi { color: #fff; opacity: .9; }
+.glance { display: grid; gap: 0; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--surface); }
+.glance .gr { display: grid; grid-template-columns: 158px minmax(170px, 220px) minmax(0, 1fr) auto; gap: 14px; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--line); text-align: left; background: var(--surface); border-left: 0; border-right: 0; border-top: 0; width: 100%; }
+.glance .gr:last-child { border-bottom: 0; }
+.glance .gr:hover { background: var(--accent-soft); }
+.glance .gr .nm { font-family: var(--font-display); font-weight: 700; font-size: 14.5px; }
+.glance .gr .hl { font-size: 13.5px; }
+.glance .gr .tf { font-size: 12.5px; color: var(--muted); margin-top: 2px; }
+.glance .gr .go { font-size: 12.5px; color: var(--accent); font-weight: 600; white-space: nowrap; }
+.glance .gr .ct { font-size: 12px; color: var(--muted); white-space: nowrap; }
+@media (max-width: 860px) { .glance .gr { grid-template-columns: minmax(0, 1fr); gap: 4px; } }
+.status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; padding: 3px 9px; border-radius: 999px; white-space: nowrap; justify-self: start; }
+.status::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.status.strong { background: var(--good-soft); color: var(--good); }
+.status.mixed { background: var(--warn-soft); color: var(--warn); }
+.status.needs { background: var(--bad-soft); color: var(--bad); }
+.status.info { background: var(--accent-soft); color: var(--accent); }
+.status.refresh { background: var(--claude-soft); color: var(--claude); }
+.status.none { background: var(--bg); color: var(--muted); }
+.overview { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; }
+.ov-card { text-align: left; border: 1px solid var(--line); background: var(--surface); border-radius: 12px; padding: 14px 16px; display: grid; gap: 6px; align-content: start; }
+.ov-card:hover { border-color: var(--accent); }
+.ov-card h3 { font-size: 15px; }
+.ov-card p { margin: 0; font-size: 12.5px; color: var(--muted); }
+.ov-card .cnt { display: flex; gap: 6px; flex-wrap: wrap; }
+.ov-card.refresh { border-color: var(--claude); background: var(--claude-soft); }
+.sec-foot { display: flex; justify-content: flex-end; }
+.scope { display: grid; gap: 6px; }
+
+.input-tabs { margin-bottom: 4px; }
+.fb-head { display: grid; gap: 8px; }
+.fb-head h2 { font-size: 20px; }
+.meta-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.groups { display: grid; gap: 14px; }
+.group { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.group > header { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 14px 16px 10px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.group > header p { margin: 2px 0 0; color: var(--muted); font-size: 12.5px; max-width: 760px; }
+.group .body { padding: 14px 16px; display: grid; gap: 14px; }
+.cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 14px; }
+@media (max-width: 960px) { .cols { grid-template-columns: minmax(0, 1fr); } }
+.col h3 { margin-bottom: 8px; display: flex; gap: 6px; align-items: center; }
+.item { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: grid; gap: 5px; background: var(--surface); margin-bottom: 8px; }
+.item.good { border-left: 4px solid var(--good); }
+.item.high { border-left: 4px solid var(--bad); }
+.item.medium { border-left: 4px solid var(--warn); }
+.item.low { border-left: 4px solid var(--line); }
+.item p { margin: 0; }
+.item .lbl { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; }
+.quote { border-left: 3px solid var(--line); padding: 2px 0 2px 10px; color: var(--muted); font-style: italic; font-size: 13px; }
+.fix { background: var(--accent-soft); border-radius: 8px; padding: 7px 10px; }
+.fix b { color: var(--accent); }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+.card { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; display: grid; gap: 6px; align-content: start; background: var(--bg); }
+.card h4 { margin: 0; font-family: var(--font-display); font-size: 14.5px; }
+.card p { margin: 0; font-size: 13px; }
+.sub-h { font-family: var(--font-display); font-size: 14px; margin: 4px 0 6px; display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.steps-run { display: grid; gap: 6px; }
+.steps-run .st { display: flex; gap: 10px; align-items: center; font-size: 13px; }
+.steps-run .ic { width: 18px; height: 18px; display: grid; place-items: center; flex: none; font-size: 12px; font-weight: 700; }
+.steps-run .ic.ok { color: var(--good); } .steps-run .ic.err { color: var(--bad); } .steps-run .ic.wait { color: var(--muted); }
+.intent { display: flex; height: 10px; border-radius: 99px; overflow: hidden; background: var(--line); width: 100%; max-width: 320px; }
+.intent i { display: block; height: 100%; }
+.legend { display: flex; gap: 10px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+.legend span::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 4px; background: var(--c); }
+.start-here { display: grid; gap: 8px; counter-reset: s; }
+.start-here .item { grid-template-columns: 28px minmax(0, 1fr); align-items: start; }
+.start-here .n { counter-increment: s; font-family: var(--font-display); font-weight: 800; font-size: 18px; color: var(--accent); }
+.start-here .n::before { content: counter(s); }
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.fact { border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; background: var(--bg); }
+.fact .k { font-size: 11.5px; color: var(--muted); }
+.fact .v { font-family: var(--font-display); font-weight: 700; font-size: 17px; font-variant-numeric: tabular-nums; }
+.fact.flag { border-color: var(--warn); background: var(--warn-soft); }
+.tick { font-weight: 700; }
+.tick.yes { color: var(--good); } .tick.partly { color: var(--warn); } .tick.no { color: var(--bad); }
+.factors { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; }
+.factors .card ul { margin: 0; padding-left: 18px; font-size: 13px; display: grid; gap: 3px; }
+.src-ok { color: var(--good); font-weight: 600; } .src-warn { color: var(--warn); font-weight: 600; } .src-bad { color: var(--bad); font-weight: 600; }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="top-row">
+    <div class="brand">
+      <div class="logo" aria-hidden="true">OG</div>
+      <div>
+        <h1>On-page grader tool for SEO &amp; AI Search</h1>
+        <div class="sub">Editor-style feedback for SEO and AI search, powered by the Moz API and Claude</div>
+      </div>
+    </div>
+    <div class="row">
+      <div class="data-status" id="status"><span class="dot busy"></span>Loading…</div>
+    </div>
+  </div>
+  <nav class="tabs" aria-label="Views">
+    <a href="#content" data-tab="content">1 · Content</a>
+    <a href="#feedback" data-tab="feedback">2 · Feedback <span class="count" id="count-fb"></span></a>
+    <a href="#how" data-tab="how">What it checks</a>
+    <a href="#settings" data-tab="settings">Settings and keys</a>
+  </nav>
+</header>
+
+<main>
+  <div class="notice" id="page-notice" hidden></div>
+  <div class="notice warn" id="settings-cta" hidden><p>Add your Moz API token, Claude API key, model and site domain to start.</p><a class="btn primary" href="#settings">Open Settings</a></div>
+
+  <!-- ============ CONTENT ============ -->
+  <section class="view" id="view-content">
+    <div class="grid2">
+      <div class="panel pad stack">
+        <h2>Add your content</h2>
+        <div class="seg input-tabs" role="group" aria-label="Input type">
+          <button type="button" data-in="file" aria-pressed="true">Upload .docx</button>
+          <button type="button" data-in="paste" aria-pressed="false">Paste text</button>
+          <button type="button" data-in="url" aria-pressed="false">Live URL</button>
+        </div>
+
+        <div data-pane="file" class="stack">
+          <label class="drop" id="drop" for="file">
+            <strong>Drop a .docx here</strong>
+            <span class="muted small">or click to choose one. In Google Docs: File → Download → Microsoft Word.</span>
+            <input type="file" id="file" accept=".docx" hidden>
+          </label>
+        </div>
+
+        <div data-pane="paste" class="stack" hidden>
+          <div class="field">
+            <label for="paste">Paste the content</label>
+            <textarea id="paste" rows="12" placeholder="# Title&#10;## Section heading&#10;Paragraph text with [links](https://moz.com/learn/seo)…&#10;![alt text of an image](image)"></textarea>
+            <span class="hint">Markdown headings (#, ##, ###), lists and [links](url) are understood. Mark images as ![alt text](image) or [image]; otherwise image feedback is limited.</span>
+          </div>
+          <div class="row end"><button class="btn primary" type="button" id="paste-btn">Use this text</button></div>
+        </div>
+
+        <div data-pane="url" class="stack" hidden>
+          <div class="field">
+            <label for="live-url">Published page URL</label>
+            <div class="row"><input type="url" id="live-url" placeholder="https://yoursite.com/blog/…" style="flex:1"><button class="btn primary" type="button" id="url-btn">Load</button></div>
+            <span class="hint" id="url-hint">Reads the live page: text, headings, links, images and alt text, publish date. Pages on your own domain also get Moz ranking data and refresh feedback.</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel pad stack" id="draft-panel">
+        <div id="draft-empty" class="empty">Load a draft or a live post to see its outline here.</div>
+        <div id="draft-loaded" class="stack" hidden>
+          <div>
+            <h2 id="d-title"></h2>
+            <div class="small muted" id="d-meta"></div>
+          </div>
+          <div class="field">
+            <label for="d-url">Live URL (optional)</label>
+            <input type="url" id="d-url" placeholder="https://yoursite.com/blog/… (if this post is already published)">
+            <span class="hint">Add it for refresh feedback: what the page ranks for today (Moz) and links that already point to it.</span>
+          </div>
+          <div class="field" id="d-start-wrap" hidden>
+            <label for="d-start">Article starts at</label>
+            <select id="d-start"></select>
+            <span class="hint" id="d-brief"></span>
+          </div>
+          <div class="field">
+            <label>Refresh of an older article?</label>
+            <div class="row"><label class="row small" style="gap:6px;font-weight:500"><input type="checkbox" id="d-refresh"> Treat as a refresh</label><input type="date" id="d-published" style="width:auto" aria-label="Originally published"><span class="hint" id="d-refresh-hint">Turns on automatically when the live page shows it's over 6 months old.</span></div>
+          </div>
+          <details open><summary>Outline</summary><div class="outline" id="d-outline" style="margin-top:6px"></div></details>
+          <div class="row between">
+            <span class="small muted">Takes about 2–4 minutes. Uses your Claude key (about 8 requests) and Moz token (about 10 calls).</span>
+            <button class="btn claude" type="button" id="run-btn">Get feedback</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel pad stack" id="run-panel" hidden>
+      <h2>Reviewing…</h2>
+      <div class="steps-run" id="run-steps"></div>
+    </div>
+
+    <div class="panel pad stack" id="last-panel" hidden>
+      <h2>Recent reviews <span class="small muted">(this browser only)</span></h2>
+      <div id="last-list" class="stack"></div>
+    </div>
+  </section>
+
+  <!-- ============ FEEDBACK ============ -->
+  <section class="view" id="view-feedback" hidden>
+    <div id="fb-empty" class="panel empty">No feedback yet. Add content on the Content tab and press Get feedback.</div>
+    <div id="fb" class="stack" hidden></div>
+  </section>
+
+  <!-- ============ HOW ============ -->
+  <section class="view" id="view-how" hidden>
+    <div class="panel pad stack">
+      <h2>What this tool checks, and why there's no score</h2>
+      <p class="muted" style="margin:0;max-width:860px">A score makes writers chase the number. This tool gives editor-style feedback instead: what's working (keep doing it) and specific opportunities, each quoting the passage and proposing a fix. The checks combine Google's <a href="https://developers.google.com/search/docs/fundamentals/ai-optimization-guide" target="_blank" rel="noopener">Optimizing for generative AI</a> guide, its <a href="https://developers.google.com/search/docs/fundamentals/creating-helpful-content" target="_blank" rel="noopener">helpful, people-first content</a> questions, and published research on what AI search cites. There's no target keyword: Claude works out the topic and the questions the piece answers, and Moz data shows what searchers and the SERP expect.</p>
+      <p class="small muted" style="margin:0" id="g-status">Google guidance is re-read weekly and fed into the review prompts.</p>
+      <div class="factors" id="factor-cards"></div>
+    </div>
+    <div class="grid2">
+      <div class="panel pad stack">
+        <h2>Deliberately ignored</h2>
+        <ul class="small" style="margin:0;padding-left:18px;display:grid;gap:4px">
+          <li>Keyword density and keyword-placement counts (title, URL, alt text, first 100 words)</li>
+          <li>Word-count targets. Google: there's no ideal length</li>
+          <li>llms.txt, "AI text files", Markdown copies of pages, special AI schema</li>
+          <li>Chopping content into tiny chunks. The tool asks for clear, self-contained sections, not short ones</li>
+          <li>Rewriting phrasing to match AI prompts word for word</li>
+        </ul>
+      </div>
+      <div class="panel pad stack">
+        <h2>Data sources</h2>
+        <ul class="small" style="margin:0;padding-left:18px;display:grid;gap:4px" id="sources-list">
+          <li><b>Moz API · SERP (US, desktop)</b>: top 10, People Also Ask, SERP features, search intent, volume</li>
+          <li><b>Full text of the top 10</b>: read live, so information gain is judged against the real articles</li>
+          <li><b>Moz API · keyword suggestions and metrics</b>: follow-up questions and their demand</li>
+          <li><b>Moz API · ranking keywords</b>: what your page and your site rank for</li>
+          <li><b>Moz API · Domain Authority and Spam Score</b>: vets the sources suggested as evidence</li>
+          <li><b>Your site index</b>: your sitemap, crawled and cached for 30 days, for links both ways and overlap</li>
+          <li><b>Claude with web search</b>: writes the feedback, finds real sources and what's changed since publishing</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+  <!-- ============ SETTINGS ============ -->
+  <section class="view" id="view-settings" hidden>
+    <div class="grid2">
+      <div class="panel pad stack">
+        <h2>Your keys</h2>
+        <p class="small muted" style="margin:0">Keys stay in this browser and are sent only with your own requests. The server never stores them. Usage is billed to your Moz and Anthropic accounts.</p>
+        <div class="field"><label for="s-moz">Moz API token</label><input type="password" id="s-moz" autocomplete="off" placeholder="From the Moz API dashboard"><span class="hint">Get one at <a href="https://moz.com/api" target="_blank" rel="noopener">moz.com/api</a>.</span></div>
+        <div class="field"><label for="s-claude">Claude API key</label><input type="password" id="s-claude" autocomplete="off" placeholder="sk-ant-…"><span class="hint">From the <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">Claude Console</a>.</span></div>
+        <div class="field"><label for="s-model">Claude model</label><div class="row"><select id="s-model" style="flex:1"><option value="">Load your models first</option></select><button class="btn" type="button" id="s-models">Load models</button></div></div>
+        <label class="check"><input type="checkbox" id="s-web"><span>Use web search (finds real sources and what's changed; an admin must enable web search for your Anthropic organization)</span></label>
+        <label class="check"><input type="checkbox" id="s-remember"><span>Remember my keys on this device (otherwise they last until you close the tab)</span></label>
+        <div class="row"><button class="btn small" type="button" id="s-forget">Forget my keys</button><span class="small src-bad" id="s-msg"></span></div>
+      </div>
+      <div class="panel pad stack">
+        <h2>Your site</h2>
+        <div class="field"><label for="s-domain">Domain</label><input type="text" id="s-domain" placeholder="moz.com"><span class="hint">Used for links both ways, overlap and what you already rank for.</span></div>
+        <div class="field"><label for="s-brand">Brand name (optional)</label><input type="text" id="s-brand" placeholder="Moz"></div>
+        <div class="field"><label>Site index</label><div id="s-site" class="stack" style="gap:6px"></div><div class="row"><button class="btn primary" type="button" id="s-index" hidden>Index my site</button></div><span class="hint">Crawls up to 500 pages from your sitemap (more for moz.com), shared and cached for 30 days. Respects robots.txt.</span></div>
+      </div>
+    </div>
+  </section>
+</main>
+<div class="toast" id="toast" hidden></div>
+<script src="/app.js"></script>
+
+</body>
+</html>

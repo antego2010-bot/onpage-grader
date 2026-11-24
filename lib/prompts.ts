@@ -1,0 +1,245 @@
+/* Prompt builders. Every builder takes plain data sent by the browser (ctx) and returns a prompt string.
+   Ported from the Claude artifact version, generalised from Moz to any site. */
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+const today = () => new Date().toISOString().slice(0, 10);
+const fmt = (n: any) => (n == null || n === "" ? "?" : Number(n).toLocaleString("en-US"));
+const domainOf = (u: string) => { try { return new URL(/^https?:/.test(u) ? u : "https://" + u).hostname.replace(/^www\./, ""); } catch { return u; } };
+const isMoz = (ctx: any) => /(^|\.)moz\.com$/.test(String(ctx.site || ""));
+
+function ownData(ctx: any) {
+  return isMoz(ctx)
+    ? "Moz's own data (Moz API / Moz Pro across many keywords or domains, Moz AI Visibility, STAT or Moz Local where relevant), Moz tool screenshots, Moz customers, Moz's subject-matter experts"
+    : `${ctx.brand}'s own data, product, tools, customers, tests and subject-matter experts`;
+}
+
+export function voice(ctx: any) {
+  const g = ctx.guidance ? `\nCURRENT GOOGLE GUIDANCE (fetched ${ctx.guidance.fetchedAt}, use it as the source of truth where it applies):\n${ctx.guidance.text}\n` : "";
+  return `You are a senior editor for ${ctx.brand} (${ctx.site}), giving feedback to a writer on their content. Be specific, kind and direct, like a great editor's margin notes. Today is ${today()}.
+Principles (from Google's "Optimizing for generative AI" and helpful-content guidance, plus research on what AI search cites):
+- Reward people-first, non-commodity content: original insight, first-hand experience, ${ownData(ctx)}, real examples. Penalise rewording what already ranks.
+- Do NOT recommend: keyword density or placement counts, word-count targets, llms.txt, special AI schema, chopping content into tiny chunks, or rewriting phrasing to match AI prompts. Google says none of these are needed.
+- Every opportunity must quote the exact passage it is about (copied character for character from the draft, max ~25 words) and give a concrete fix the writer can apply, not a generic tip. Use the block id like B12 when the quote comes from a numbered block.
+- "working" items are genuine strengths worth keeping, each with a quote where possible. Don't pad: 0–4 per factor.
+- Priority: "high" = materially changes whether the piece helps readers or gets cited; "medium" = clear improvement; "low" = polish.
+- Never invent URLs, statistics, studies or quotes.${g}`;
+}
+
+export function serpBrief(serp: any) {
+  if (!serp) return "SERP: unavailable.";
+  const intent = serp.intent && serp.intent.all_intents ? serp.intent.all_intents.map((i: any) => `${i.label} ${Math.round(i.score * 100)}%`).join(", ") : "unknown";
+  return `Moz US SERP for "${serp.query}" (collected ${String(serp.collected || "").slice(0, 10)}), volume ${serp.volume ?? "?"}/mo, search intent: ${intent}.
+SERP features: ${(serp.features || []).join(", ") || "none"}.
+People Also Ask: ${(serp.paa || []).join(" | ") || "none"}.
+Top organic results (position. title — domain (DA) — snippet):
+${(serp.organic || []).map((o: any) => `${o.pos}. ${o.title} — ${domainOf(o.url)} (DA ${o.da ?? "?"}) — ${o.snippet}`).join("\n")}`;
+}
+
+function competitorBrief(comps: any[]) {
+  if (!comps || !comps.length) return "Full text of ranking pages: unavailable (judge from snippets).";
+  return "FULL TEXT OF THE TOP-RANKING PAGES (extracted; headings marked ##):\n" + comps.map((c: any) => `--- #${c.pos} ${c.title} (${domainOf(c.url)}${c.published ? ", published " + c.published : ""}) ---\n${c.text}`).join("\n\n");
+}
+
+export function understandPrompt(ctx: any) {
+  return `Read this content outline and opening, and describe what it is about for search research.
+TITLE AND OUTLINE:
+${ctx.outline}
+OPENING:
+${String(ctx.intro || "").slice(0, 4000)}
+
+Reply with only JSON:
+{"topic": "the topic in 3-8 words",
+ "main_query": "the single search query (2-6 words, lowercase, natural search phrasing) a reader would type to find this piece",
+ "fanout": ["4 distinct follow-up searches (lowercase, natural phrasing) a searcher or an AI system would run to fully answer the main query"],
+ "content_type": "one of: how-to, definition/explainer, comparison, list, opinion/thought leadership, case study, research/data, news, tool or product page, other",
+ "audience": "who it is for, max 12 words",
+ "angle": "one sentence: what the piece claims to add",
+ "summary": "one sentence on what the article covers and who it helps",
+ "core_phrases": ["4-10 phrases (1-5 words, lowercase) naming the MAIN topic the way other writers would mention it in passing: variants, synonyms, singular forms, abbreviations. Avoid broad terms like seo, content, google, ai, search"],
+ "related_phrases": ["up to 8 narrower sub-topics this piece explains in depth, where it would be the best page to link to"]}`;
+}
+
+const SUMMARY = (ids: string[]) => `"summary":{${ids.map(i => `"${i}":{"status":"strong|mixed|needs work","headline":"max 16 words: the overall verdict for this section, plain language"}`).join(",")}},`;
+
+export function valueTrustPrompt(ctx: any) {
+  const web = ctx.webSearch;
+  return `${voice(ctx)}
+
+TASK: Review UNIQUE VALUE and EVIDENCE & TRUST.
+Factors to cover (use these exact ids):
+- info_gain: Compare the draft with the FULL TEXT of the top-ranking pages below. Name concretely what every ranking page covers that the draft repeats (commodity), what the ranking pages cover that the draft misses, and what only the draft offers. Also check it doesn't simply restate existing ${ctx.brand} pages listed.
+- experience: first-hand experience, ${ownData(ctx)}, tests, screenshots of real work. Point to generic passages that could become "here's what we saw when…".
+- asset: would a net-new asset make this one of a kind (interactive tool, template, checklist, calculator, dataset, video walkthrough, Claude skill, downloadable)? Only suggest assets that fit the topic and audience. Example of the bar: Moz's keyword cannibalization article shipped with a working cannibalization checker built on the Moz API.
+- evidence: claims stated as fact without support; numbers without sources; places where a recent study, stat, or a known expert's published quote would strengthen the point.
+- specificity: vague or hedged statements ("many experts say", "it can help") that should become concrete and checkable.
+- freshness: outdated facts, years, product features or interfaces; statements that are wrong or easily disproved. Today is ${today()}.
+- tone: promotional passages that pitch instead of help.
+- author: does the author's own expertise show in the writing?
+${web ? `
+WEB SEARCH: You have a web_search tool. Use it (up to ${web} searches) to find REAL, current sources for the most important evidence gaps and to check claims that look outdated or wrong. For each evidence item, set "source_url" ONLY to a URL you actually found in search results, with the exact figure/quote it supports in "source_quote". If you couldn't find one, leave both empty and describe what to look for.` : `
+No web access: name a source organisation/domain only if you're confident it exists; leave source_url empty.`}
+
+CONTEXT
+Topic: ${ctx.u.topic} · Content type: ${ctx.u.content_type} · Audience: ${ctx.u.audience}
+${serpBrief(ctx.serp)}
+
+${competitorBrief(ctx.competitors)}
+
+Existing ${ctx.brand} pages on similar topics: ${(ctx.siteMatches || []).map((m: any) => `${m.u} — ${m.t}`).join(" | ") || "none found"}
+
+DRAFT (block ids in brackets; links shown as markdown):
+${ctx.draftText}
+
+Reply with only JSON (no prose before or after):
+{${SUMMARY(["value", "trust"])}
+ "working":[{"factor":"info_gain|experience|asset|evidence|specificity|freshness|tone|author","point":"what is working and why it matters","quote":"exact short quote or empty","block":"B12 or empty"}],
+ "opportunities":[{"factor":"...","priority":"high|medium|low","block":"B12 or empty","quote":"exact short quote","issue":"what's wrong, 1-2 sentences","suggestion":"the concrete fix, 1-3 sentences"}],
+ "unique_points":["things this draft offers that the ranking pages don't (max 6, short)"],
+ "commodity_points":["things this draft says that the ranking pages already say (max 6, short)"],
+ "missing_points":["important things most ranking pages cover that the draft doesn't (max 6, short)"],
+ "evidence":[{"block":"B12","claim":"exact quote of the unsupported claim","need":"stat|study|source link|expert quote|example|screenshot","suggestion":"what to add, concretely","source_name":"organisation, report or person","source_domain":"their domain","source_url":"URL found via search, else empty","source_quote":"the exact figure or quote from that source, else empty"}],
+ "assets":[{"type":"tool|template|checklist|calculator|dataset|video|skill|download|interactive","title":"working title","what":"what it does for the reader, 1-2 sentences","why_unique":"why no ranking page has this","effort":"low|medium|high","moz_api":"which Moz API data could power it, or empty"}]}
+Give 2-10 evidence items, 0-3 assets, and as many opportunities as are genuinely useful (typically 8-16).`;
+}
+
+export function intentStructurePrompt(ctx: any) {
+  const st = ctx.stats || {};
+  const fq = (ctx.followupCandidates || []).map((f: any) => `- ${f.q} [${f.src}${f.volume != null ? `, ${fmt(f.volume)}/mo` : ""}]`).join("\n");
+  const intent = ctx.serp && ctx.serp.intent && ctx.serp.intent.all_intents ? ctx.serp.intent.all_intents.map((i: any) => `${i.label} ${Math.round(i.score * 100)}%`).join(", ") : "unknown";
+  const compOutlines = (ctx.competitors || []).map((c: any) => `#${c.pos} ${domainOf(c.url)}: ${(c.headings || []).slice(0, 14).join(" / ")}`).join("\n");
+  return `${voice(ctx)}
+
+TASK: Review SATISFYING SEARCH INTENT ("answer" section), PASSAGES AI CAN QUOTE ("passages") and READING EXPERIENCE ("reading"), and suggest GRAPHIC IDEAS.
+Factors (use these exact ids):
+- front_load: does the answer the reader came for appear in the first lines (title, intro, first lines of each section)? AI systems cite the top of pages most. Flag long throat-clearing intros.
+- followups: which follow-up questions (list below, from Moz People Also Ask, Moz keyword suggestions and fan-out searches) the draft answers, partly answers or misses. Ignore off-topic candidates.
+- intent_format: given the search intent, content type and how the ranking pages are structured (outlines below), is the format right (steps for how-to, tables for comparisons, a crisp definition near the top for "what is", examples for concepts)?
+- done_test: will the reader need to search again? Is there a clear next step?
+- self_contained: sections that only make sense with surrounding context ("as mentioned above", undefined references). Do NOT ask for artificially short chunks.
+- headings: headings that don't say what the section answers.
+- naming: tools, people, concepts named inconsistently; terms not defined on first use.
+- visuals: image coverage (long text-only stretches), images without useful alt text, images that add nothing. Put specific graphic suggestions in "graphics", not here.
+- scannability: overlong paragraphs, missing lists or tables, key info buried mid-paragraph.
+GRAPHIC IDEAS ("graphics"): passages that would land better as an on-brand graphic (comparison table, flowchart, framework diagram, stat callout, checklist, annotated screenshot, timeline, matrix, hub-and-spoke, pyramid). Give each a working title. The key point must also stay in the body text, since text inside images can't be quoted by search or AI.
+
+CONTEXT
+Topic: ${ctx.u.topic} · Main query: ${ctx.u.main_query} · Content type: ${ctx.u.content_type}
+Search intent (Moz): ${intent}. SERP features: ${ctx.serp ? (ctx.serp.features || []).join(", ") || "none" : "unknown"}.
+How the ranking pages are structured:
+${compOutlines || "unavailable"}
+Measured stats: ${fmt(st.words)} words; ${st.h2} H2s, ${st.h3} H3s; ${st.questionH2} H2s phrased as questions; intro before first H2: ${st.introWords} words; average paragraph ${st.avgPara} words; ${st.longParas} paragraphs over 110 words; longest stretch of prose without an image, list, table or subheading: ${st.longestRun} words (in "${st.longestRunAt || "intro"}"); ${st.lists} list items; ${st.tables} tables; images: ${st.images == null ? "unknown (don't judge image count)" : `${st.images} (${st.imagesNoAlt} without alt text)`}.
+
+FOLLOW-UP QUESTION CANDIDATES:
+${fq || "none"}
+
+DRAFT (block ids in brackets; links shown as markdown):
+${ctx.draftText}
+
+Reply with only JSON (no prose before or after):
+{${SUMMARY(["answer", "passages", "reading"])}
+ "working":[{"factor":"front_load|followups|intent_format|done_test|self_contained|headings|naming|visuals|scannability","point":"...","quote":"exact short quote or empty","block":"B12 or empty"}],
+ "opportunities":[{"factor":"...","priority":"high|medium|low","block":"B12 or empty","quote":"exact short quote","issue":"1-2 sentences","suggestion":"concrete fix, 1-3 sentences"}],
+ "opening":{"verdict":"answers early|answers late|never answers directly","where":"B12 or heading where the core answer first appears","suggested_opening":"a 1-2 sentence direct answer the writer could adapt, in the draft's own voice and facts (no invented facts)"},
+ "followups":[{"question":"...","source":"People Also Ask|Moz suggestion|Fan-out","covered":"yes|partly|no","where":"B12 or heading, if covered","suggestion":"if partly/no: where and how to answer it in 1 sentence"}],
+ "graphics":[{"title":"working title","block":"B12","passage":"exact short quote","type":"comparison table|flowchart|framework diagram|stat callout|checklist|annotated screenshot|timeline|matrix|other","why":"1 sentence","keep_in_text":"the key point that must remain in the body text"}]}
+Include only relevant follow-ups (max 12), 3-8 graphic ideas where the opportunity genuinely exists, and as many opportunities as are useful (typically 8-16).`;
+}
+
+export const LINK_RULES = `Internal linking rules (apply strictly):
+- Never place a link in an introduction (blocks marked "intro paragraph"), in a conclusion section, or in a heading.
+- Each destination URL is linked once per page. Don't link a page to itself. Skip destinations the draft already links to.
+- Prefer prose paragraphs over list items; use a list item only when no prose placement exists.
+- Anchors are descriptive and natural (usually 2–6 words) and say what the destination is about. Never "click here", "this post", "read more" or a bare brand name.
+- Prefer product and pillar/guide pages over blog posts when several destinations fit the same spot.
+- Only link when the destination clearly helps a reader at that exact point. Match on meaning, not shared words.`;
+
+export function linksPrompt(ctx: any) {
+  const lib = (ctx.libCands || []).map((r: any) => `${r.id}|${r.s}|${r.u}|${r.kw || ""}|${r.t}`).join("\n");
+  const site = (ctx.siteMatches || []).map((m: any) => `${m.u} | ${m.t} | ranks for: ${m.kw || "?"} | match ${Math.round(m.score * 100)}%`).join("\n");
+  const kws = (ctx.siteKeywords || []).map((k: any) => `"${k.keyword}" (${fmt(k.volume)}/mo): ${ctx.site} ranks ${k.url} at #${k.pos}`).join("\n");
+  return `${voice(ctx)}
+
+TASK: Review LINKING SUGGESTIONS ("connect" section): internal links from this draft, and overlap with existing ${ctx.brand} pages. (Links TO this post from other pages are found separately.)
+${LINK_RULES}
+- The anchor must be copied EXACTLY, character for character, from the text of the block you cite.
+- Return every genuinely useful link without padding (typically 6-20 for a 2,000-word draft).
+The draft is ${ctx.livePath ? "published at " + ctx.livePath : "unpublished"}. It already links to: ${(ctx.internal || []).join(", ") || "no pages on this site"}.
+
+OVERLAP: Judge whether this content competes with existing pages on ${ctx.site}. "distinct" = different topic or intent; "overlapping" = shares sub-topics, needs a distinct angle and links between them; "duplicate" = same topic and intent, so updating the existing page may be better than publishing.
+Existing pages that match the topic:
+${site || "none"}
+Keywords ${ctx.site} already ranks for that match this topic (Moz):
+${kws || "none"}
+
+LINK DESTINATION candidates (id|section|path|keyword it ranks for|title):
+${lib || "none"}
+
+DRAFT:
+${ctx.draftText}
+
+Reply with only JSON:
+{${SUMMARY(["connect"])}
+ "links":[{"block":"B12","anchor":"exact text from that block","lib":"L12","reason":"max 20 words"}],
+ "overlap":{"verdict":"distinct|overlapping|duplicate","note":"1-3 sentences","pages":[{"url":"/path","relationship":"link to it|differentiate from|consider merging into|update instead","note":"1 sentence"}]},
+ "working":[{"factor":"internal_links|overlap","point":"...","quote":"","block":""}],
+ "opportunities":[{"factor":"internal_links|overlap","priority":"high|medium|low","block":"","quote":"","issue":"...","suggestion":"..."}]}`;
+}
+
+export function inboundPrompt(ctx: any) {
+  return `We're adding internal links TO this article from existing pages on ${ctx.site}.
+
+ARTICLE: ${ctx.title}
+URL: ${ctx.url || "not published yet"}
+ABOUT: ${ctx.summary}
+
+${LINK_RULES}
+
+For each passage below (from an existing page), decide whether a link to the article belongs there.
+Keep it only when the passage is actually about the article's topic at that point, a reader would want to go deeper there, and the article is a better destination than a generic page. Drop passing, ironic or unrelated uses of the phrase, and passages where the topic is only listed among many.
+"anchor" must be copied EXACTLY from the passage text: usually the matched phrase, or a slightly longer natural span around it.
+If the sentence needs a light edit to carry the link well, put the full rewritten sentence in "edit" (it must contain the anchor); otherwise "edit" is "".
+
+Passages:
+${JSON.stringify(ctx.items)}
+
+Reply with only JSON: {"results":[{"id":1,"keep":true,"anchor":"","edit":"","reason":"max 20 words","confidence":"high"|"medium"|"low"}]}`;
+}
+
+export function refreshPrompt(ctx: any) {
+  const rank = (ctx.ranking || []).slice(0, 30).map((k: any) => `"${k.keyword}" #${k.pos} (${fmt(k.volume)}/mo)`).join("; ");
+  const web = ctx.webSearch;
+  return `${voice(ctx)}
+
+TASK: This is an OLDER article being refreshed. It was originally published ${ctx.published || "at an unknown date (judge from the content)"}; today is ${today()}. Build a REFRESH PLAN.
+Rules:
+- Google's helpful-content guidance warns against changing dates or adding/removing content just to look fresh. A refresh must add real substance. Say honestly if a light refresh is enough.
+- The most valuable updates are "net-new" information that doesn't exist anywhere online yet: original data from ${ownData(ctx)}, original tests or experiments, anonymised customer examples, quotes from in-house experts, before/after case studies, surveys. Be concrete: say exactly what to collect, how (which data, roughly how many keywords/sites, what to compare), and what finding it could produce. Never invent the result.
+${web ? `- Use the web_search tool (up to ${web} searches) to find what has actually changed in this topic since the publish date (product launches, Google announcements, new studies). Every "changed" item must cite a source_url you found; if you couldn't confirm something, leave it out.` : `- For "what's changed", use what you know up to your knowledge cutoff and the hints in the current top-ranking pages; flag every item for the writer to verify.`}
+- Use the page's current rankings (if given) to find sections worth strengthening: keywords in positions 11-20 are the quickest wins.
+
+CONTEXT
+Topic: ${ctx.u.topic} · Content type: ${ctx.u.content_type}
+${serpBrief(ctx.serp)}
+${rank ? "What this page ranks for today (Moz, US): " + rank : "Current rankings: not available."}
+
+ARTICLE (block ids in brackets):
+${ctx.draftText}
+
+Reply with only JSON (no prose before or after):
+{"scope":{"verdict":"light refresh|substantial update|rewrite","why":"1-2 sentences","date_advice":"whether to change the published/updated date and why, 1 sentence"},
+ "keep":["what still holds up and should stay (max 5, short)"],
+ "outdated":[{"block":"B12","quote":"exact short quote","why":"why it's outdated or wrong now","update":"what to replace it with or check","source_url":"URL that confirms the update, if found, else empty"}],
+ "changed":[{"development":"what has changed since publication","why_it_matters":"for this article's reader","where":"heading or block to add it","verify":"what to confirm before publishing","source_url":"URL found via search, else empty"}],
+ "net_new":[{"idea":"short title","type":"original data study|original test|customer example|expert quote|survey|case study|tool demo|other","how":"concrete steps to produce it","finding":"the kind of finding it could produce (not an invented result)","where":"heading or block it belongs in","why_unique":"why no one else online has this","effort":"low|medium|high"}],
+ "ranking_gaps":[{"keyword":"from the rankings list","position":12,"fix":"which section to strengthen and how"}]}
+Give 3-6 net_new ideas, every outdated item you can find, and 2-6 changed items.`;
+}
+
+export const TASKS: Record<string, { build: (ctx: any) => string; web?: boolean; maxTokens?: number }> = {
+  understand: { build: understandPrompt, maxTokens: 2000 },
+  value_trust: { build: valueTrustPrompt, web: true, maxTokens: 14000 },
+  intent_structure: { build: intentStructurePrompt, maxTokens: 14000 },
+  links: { build: linksPrompt, maxTokens: 8000 },
+  inbound: { build: inboundPrompt, maxTokens: 6000 },
+  refresh: { build: refreshPrompt, web: true, maxTokens: 10000 },
+};

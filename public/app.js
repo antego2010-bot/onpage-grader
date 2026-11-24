@@ -1,0 +1,926 @@
+(() => {
+"use strict";
+// ================= constants =================
+// On-page grader for SEO & AI Search (Vercel version). Keys are the user's own: kept in this browser, sent per request, never stored on the server.
+const SQ = (keyword) => ({ keyword, locale: "en-US", device: "desktop", engine: "google" });
+const CONCL_RE = /^\s*(in\s+)?(conclusion|conclusions|final thoughts|closing thoughts|wrapping (it )?up|wrap[- ]up|to sum (it )?up|summing up|in summary|summary|the bottom line|bottom line|over to you|tl;?dr|parting thoughts|last words)\b/i;
+const TYPE_LABEL = {};
+
+const GROUPS = [
+  { id: "value", title: "Unique value", q: "Would anyone else have written this?", factors: { info_gain: "Information gain", experience: "First-hand experience", asset: "Net-new asset" } },
+  { id: "trust", title: "Evidence and trust", q: "Can a reader (and an AI system) trust and verify it?", factors: { evidence: "Evidence for claims", specificity: "Specific, direct claims", freshness: "Accuracy and freshness", tone: "Helpful, not promotional", author: "Author experience in the text" } },
+  { id: "answer", title: "Satisfying search intent", q: "Does it give searchers what they came for, fast?", factors: { front_load: "Answer up front", followups: "Follow-up questions", intent_format: "Format matches intent", done_test: "The 'done' test" } },
+  { id: "passages", title: "Passages AI can quote", q: "Could each section be lifted into an answer on its own?", factors: { self_contained: "Self-contained sections", headings: "Descriptive headings", naming: "Consistent naming" } },
+  { id: "reading", title: "Reading experience", q: "Is it easy to scan, with images where they help?", factors: { visuals: "Images and alt text", scannability: "Scannability" } },
+  { id: "connect", title: "Linking suggestions", q: "Links from this post, links to it from existing pages on your site, and overlap with what you already have.", factors: { internal_links: "Internal links", overlap: "Overlap with existing pages" } },
+];
+const FACTOR_GROUP = {}; GROUPS.forEach(g => Object.keys(g.factors).forEach(f => FACTOR_GROUP[f] = g.id));
+const FACTOR_HELP = {
+  info_gain: "What the piece adds beyond the pages already ranking (compared with the full text of the US top 10 from Moz).",
+  experience: "Your own data, tool screenshots, tests, customer examples, the author's own results.",
+  asset: "A tool, template, video, dataset or skill that makes the piece one of a kind.",
+  evidence: "Claims stated as fact without a source; with web search on, Claude finds real sources and Moz checks their Domain Authority and Spam Score.",
+  specificity: "Concrete, checkable statements instead of vague or heavily hedged ones.",
+  freshness: "Outdated stats, features or screenshots; easily checked errors.",
+  tone: "Product mentions that help the reader rather than pitch.",
+  author: "Whether the author's own expertise shows in the writing.",
+  front_load: "The answer the reader came for appears in the first lines, not buried.",
+  followups: "The follow-up questions searchers (and AI fan-out) ask: People Also Ask and Moz suggestions.",
+  intent_format: "Steps for how-tos, tables for comparisons, a crisp definition for 'what is'.",
+  done_test: "Will the reader need to search again? Is there a clear next step?",
+  self_contained: "Each section makes sense when quoted alone: no 'as mentioned above'.",
+  headings: "Headings say what the section answers.",
+  naming: "Tools, people and concepts named the same way throughout; terms defined on first use.",
+  visuals: "Image coverage, alt text and long text-only stretches. Specific graphic ideas get their own section.",
+  scannability: "Paragraph length, lists, tables; important text not hidden.",
+  internal_links: "Both ways: links this post should add, and existing pages on your site that should link to it (from your site index).",
+  overlap: "Whether this competes with an existing page on your site (site index + Moz ranking keywords).",
+};
+
+// ================= helpers =================
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const num = (v) => { if (v === "" || v == null) return null; const n = Number(String(v).replace(/,/g, "")); return Number.isFinite(n) ? n : null; };
+const fmt = (n) => n == null || n === "" ? "–" : Number(n).toLocaleString("en-US", { maximumFractionDigits: 1 });
+const normQ = (s) => String(s ?? "").replace(/[‘’‛]/g, "'").replace(/[“”]/g, '"').replace(/ /g, " ");
+const words = (s) => (String(s).match(/\S+/g) || []).length;
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+const safeUrl = (u) => /^https:\/\//.test(String(u || "")) ? String(u) : "";
+const linkTo = (u, label) => { const s = safeUrl(full(u)); return s ? `<a href="${esc(s)}" target="_blank" rel="noopener">${esc(label ?? u)}</a>` : esc(label ?? u); };
+const domainOf = (u) => { try { return new URL(/^https?:/.test(u) ? u : "https://" + u).hostname.replace(/^www\./, ""); } catch (e) { return String(u || "").replace(/^www\./, ""); } };
+function toast(msg) { const t = $("toast"); t.textContent = msg; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => t.hidden = true, 3200); }
+function setStatus(kind, text) { $("status").innerHTML = `<span class="dot ${kind}"></span>${esc(text)}`; }
+function pageNotice(kind, html) { const n = $("page-notice"); if (!html) { n.hidden = true; n.innerHTML = ""; return; } n.className = "notice " + (kind || ""); n.innerHTML = html; n.hidden = false; }
+async function copyText(t) { try { await navigator.clipboard.writeText(t); toast("Copied."); } catch (e) { toast("Couldn't copy: your browser blocked it."); } }
+
+// ================= state, settings and API =================
+const S = { draft: null, review: null, running: false, site: null };
+const SKEY = "og:settings";
+function loadSettings() {
+  let s = {};
+  try { s = JSON.parse(localStorage.getItem(SKEY) || sessionStorage.getItem(SKEY) || "{}"); } catch (e) {}
+  return { moz: "", claude: "", model: "", domain: "", brand: "", web: true, remember: false, ...s };
+}
+let CFG = loadSettings();
+function saveSettings() {
+  const data = JSON.stringify(CFG);
+  try { if (CFG.remember) { localStorage.setItem(SKEY, data); sessionStorage.removeItem(SKEY); } else { sessionStorage.setItem(SKEY, data); localStorage.removeItem(SKEY); } } catch (e) {}
+}
+const brand = () => CFG.brand || (CFG.domain ? CFG.domain.split(".")[0].replace(/^./, c => c.toUpperCase()) : "Your site");
+const siteDomain = () => String(CFG.domain || "").trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/\/.*$/, "");
+const isMozHref = (h) => { const d = siteDomain(); return (/^\//.test(h) && !/^\/\//.test(h)) || (d && new RegExp("^https?://(www\\.)?" + d.replace(/\./g, "\\.") + "(/|$)", "i").test(h)); };
+const normPath = (u) => { let s = String(u || "").trim(); try { if (/^https?:/i.test(s)) s = new URL(s).pathname; } catch (e) {} s = s.split(/[?#]/)[0].replace(/\/+$/, ""); return s || "/"; };
+const full = (p) => /^https?:/.test(p) ? p : "https://" + (siteDomain() || "example.com") + p;
+
+class ApiError extends Error { constructor(message, code, status) { super(message); this.code = code; this.status = status; } }
+async function api(path, payload, opts = {}) {
+  const headers = { "content-type": "application/json" };
+  if (CFG.moz) headers["x-moz-token"] = CFG.moz;
+  if (CFG.claude) headers["x-claude-key"] = CFG.claude;
+  const res = await fetch("/api/" + path, { method: payload === undefined ? "GET" : "POST", headers, body: payload === undefined ? undefined : JSON.stringify(payload), signal: opts.signal });
+  let data = null; try { data = await res.json(); } catch (e) {}
+  if (!res.ok) { const er = (data && data.error) || {}; throw new ApiError(er.message || `Request failed (${res.status})`, er.code || "http_" + res.status, res.status); }
+  return data;
+}
+
+// ================= tabs =================
+const VIEWS = ["content", "feedback", "how", "settings"];
+function showTab(name) {
+  if (!VIEWS.includes(name)) name = "content";
+  document.querySelectorAll("nav.tabs a").forEach(a => a.setAttribute("aria-current", a.dataset.tab === name ? "page" : "false"));
+  VIEWS.forEach(v => $("view-" + v).hidden = v !== name);
+}
+window.addEventListener("hashchange", () => showTab(location.hash.slice(1)));
+
+// ================= settings view =================
+function settingsReady() { return !!(CFG.moz && CFG.claude && CFG.model && siteDomain()); }
+function renderSettings() {
+  $("s-moz").value = CFG.moz; $("s-claude").value = CFG.claude; $("s-domain").value = CFG.domain; $("s-brand").value = CFG.brand;
+  $("s-web").checked = CFG.web !== false; $("s-remember").checked = !!CFG.remember;
+  const sel = $("s-model");
+  if (CFG.model && ![...sel.options].some(o => o.value === CFG.model)) sel.innerHTML = `<option value="${esc(CFG.model)}">${esc(CFG.model)}</option>` + sel.innerHTML;
+  sel.value = CFG.model || "";
+  updateStatus();
+}
+function updateStatus() {
+  const missing = [!CFG.moz && "Moz API token", !CFG.claude && "Claude API key", !CFG.model && "Claude model", !siteDomain() && "your site's domain"].filter(Boolean);
+  if (missing.length) setStatus("busy", "Settings needed: " + missing.join(", "));
+  else setStatus(S.site && S.site.ready ? "ok" : "busy", `${siteDomain()} · ${S.site && S.site.ready ? `${fmt(S.site.pages)} pages indexed` : S.site && S.site.crawling ? "indexing…" : "site not indexed yet"} · model ${CFG.model}`);
+  $("settings-cta").hidden = !missing.length;
+}
+async function loadModels() {
+  const sel = $("s-model"), btn = $("s-models");
+  if (!CFG.claude) { toast("Paste your Claude API key first."); return; }
+  btn.disabled = true; btn.textContent = "Loading…";
+  try {
+    const { models } = await api("models");
+    const pref = (m) => /opus/i.test(m.id) ? 0 : /sonnet/i.test(m.id) ? 1 : 2;
+    const list = models.slice().sort((a, b) => pref(a) - pref(b));
+    sel.innerHTML = list.map(m => `<option value="${esc(m.id)}">${esc(m.name)} (${esc(m.id)})</option>`).join("");
+    if (!CFG.model || !list.some(m => m.id === CFG.model)) CFG.model = (list.find(m => /sonnet/i.test(m.id)) || list[0] || {}).id || "";
+    sel.value = CFG.model; saveSettings(); updateStatus();
+    toast(`${list.length} models available.`);
+  } catch (e) { $("s-msg").textContent = e.message; }
+  finally { btn.disabled = false; btn.textContent = "Load models"; }
+}
+async function refreshSite() {
+  const d = siteDomain(); if (!d) { S.site = null; renderSite(); return; }
+  try { S.site = await api("site?domain=" + encodeURIComponent(d)); } catch (e) { S.site = { error: e.message }; }
+  renderSite(); updateStatus();
+}
+function renderSite() {
+  const el = $("s-site"), s = S.site;
+  if (!siteDomain()) { el.innerHTML = '<span class="muted small">Enter your domain above.</span>'; $("s-index").hidden = true; return; }
+  $("s-index").hidden = false;
+  if (!s) { el.innerHTML = '<span class="muted small">Checking…</span>'; return; }
+  if (s.error) { el.innerHTML = `<span class="src-bad small">${esc(s.error)}</span>`; return; }
+  const parts = [];
+  if (s.ready) parts.push(`<span class="pill ${s.fresh ? "good" : "warn"}">${fmt(s.pages)} pages indexed</span> <span class="small muted">crawled ${esc(String(s.crawledAt || "").slice(0, 10))}${s.fresh ? "" : " · over 30 days old, re-index"}</span>`);
+  else parts.push('<span class="pill warn">Not indexed yet</span> <span class="small muted">Linking suggestions and overlap need your site indexed once (about 1–5 minutes, refreshed every 30 days).</span>');
+  if (s.crawling) parts.push(`<span class="progress"><span class="spinner"></span>Indexing ${fmt(s.crawling.done)} of ${fmt(s.crawling.total)} URLs…</span>`);
+  if (s.failed) parts.push(`<span class="src-bad small">${esc(s.failed)}</span>`);
+  el.innerHTML = parts.join("<br>");
+  $("s-index").textContent = s.ready ? "Re-index now" : "Index my site";
+  $("s-index").disabled = !!S.indexing;
+}
+async function indexSite(onProgress) {
+  const d = siteDomain(); if (!d) throw new ApiError("Enter your site's domain in Settings.", "no_domain");
+  if (S.indexing) return S.indexing;
+  S.indexing = (async () => {
+    try {
+      for (let i = 0; i < 200; i++) {
+        const s = await api("site", { domain: d });
+        S.site = s; renderSite(); updateStatus();
+        if (onProgress) onProgress(s);
+        if (s.failed && !s.ready) throw new ApiError(s.failed, "crawl_failed");
+        if (s.ready && !s.crawling) return s;
+      }
+      throw new ApiError("Indexing is taking unusually long. Try again later.", "crawl_slow");
+    } finally { S.indexing = null; renderSite(); }
+  })();
+  return S.indexing;
+}
+function bindSettings() {
+  const upd = () => {
+    const domainChanged = siteDomain() !== $("s-domain").value.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/\/.*$/, "");
+    CFG.moz = $("s-moz").value.trim(); CFG.claude = $("s-claude").value.trim(); CFG.domain = $("s-domain").value.trim(); CFG.brand = $("s-brand").value.trim();
+    CFG.model = $("s-model").value; CFG.web = $("s-web").checked; CFG.remember = $("s-remember").checked;
+    saveSettings(); updateStatus(); if (domainChanged) { S.site = null; refreshSite(); }
+  };
+  ["s-moz", "s-claude", "s-domain", "s-brand"].forEach(id => $(id).addEventListener("change", upd));
+  ["s-model", "s-web", "s-remember"].forEach(id => $(id).addEventListener("change", upd));
+  $("s-models").onclick = () => { upd(); loadModels(); };
+  $("s-index").onclick = async () => { upd(); try { await indexSite(); toast("Site indexed."); } catch (e) { $("s-msg").textContent = e.message; } };
+  $("s-forget").onclick = () => { try { localStorage.removeItem(SKEY); sessionStorage.removeItem(SKEY); } catch (e) {} CFG = loadSettings(); renderSettings(); toast("Keys removed from this browser."); };
+}
+
+// ================= draft parsing =================
+async function inflateRaw(u8) { return new Uint8Array(await new Response(new Blob([u8]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer()); }
+async function unzip(buf) {
+  const u8 = new Uint8Array(buf), dv = new DataView(buf);
+  let eocd = -1;
+  for (let i = u8.length - 22; i >= Math.max(0, u8.length - 65557); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  if (eocd < 0) throw new Error("That file isn't a .docx (no zip directory found).");
+  const n = dv.getUint16(eocd + 10, true); let p = dv.getUint32(eocd + 16, true);
+  const files = {};
+  for (let k = 0; k < n; k++) {
+    if (dv.getUint32(p, true) !== 0x02014b50) break;
+    const method = dv.getUint16(p + 10, true), csize = dv.getUint32(p + 20, true);
+    const nl = dv.getUint16(p + 28, true), xl = dv.getUint16(p + 30, true), cl = dv.getUint16(p + 32, true), off = dv.getUint32(p + 42, true);
+    const name = new TextDecoder().decode(u8.subarray(p + 46, p + 46 + nl));
+    files[name] = { method, csize, off };
+    p += 46 + nl + xl + cl;
+  }
+  return async (name) => {
+    const f = files[name]; if (!f) return null;
+    const lnl = dv.getUint16(f.off + 26, true), lxl = dv.getUint16(f.off + 28, true);
+    const start = f.off + 30 + lnl + lxl, data = u8.subarray(start, start + f.csize);
+    const out = f.method === 0 ? data : await inflateRaw(data);
+    return new TextDecoder().decode(out);
+  };
+}
+const kids = (el, name) => [...el.childNodes].filter(n => n.nodeType === 1 && n.localName === name);
+const attr = (el, name) => { if (!el) return null; for (const a of el.attributes) if (a.localName === name) return a.value; return null; };
+async function parseDocx(buf) {
+  const get = await unzip(buf);
+  const docXml = await get("word/document.xml"); if (!docXml) throw new Error("No document.xml in that file.");
+  const relsXml = await get("word/_rels/document.xml.rels"), stylesXml = await get("word/styles.xml");
+  const P = (s) => new DOMParser().parseFromString(s, "application/xml");
+  const rels = {}; if (relsXml) for (const r of P(relsXml).getElementsByTagName("Relationship")) rels[r.getAttribute("Id")] = r.getAttribute("Target");
+  const styles = {}; if (stylesXml) for (const s of P(stylesXml).getElementsByTagNameNS("*", "style")) { const nm = s.getElementsByTagNameNS("*", "name")[0]; styles[attr(s, "styleId")] = (attr(nm, "val") || "").toLowerCase(); }
+  const doc = P(docXml), body = doc.getElementsByTagNameNS("*", "body")[0];
+  const blocks = [];
+  function paraText(p) {
+    let text = ""; const links = [];
+    const walk = (node) => {
+      for (const c of node.childNodes) {
+        if (c.nodeType !== 1) continue;
+        const ln = c.localName;
+        if (ln === "t") text += c.textContent;
+        else if (ln === "tab" || ln === "br" || ln === "cr") text += " ";
+        else if (ln === "hyperlink") { const id = attr(c, "id"); const h = id ? rels[id] : (attr(c, "anchor") ? "#" + attr(c, "anchor") : null); const s0 = text.length; walk(c); if (h) links.push({ href: h, text: text.slice(s0) }); }
+        else if (ln === "pPr" || ln === "rPr" || ln === "instrText" || ln === "delText" || ln === "footnoteReference" || ln === "commentReference" || ln === "drawing" || ln === "pict") continue;
+        else walk(c);
+      }
+    };
+    walk(p);
+    return { text, links };
+  }
+  function addPara(p, inTable) {
+    // images: one block per drawing, with its alt text (docPr descr/title)
+    for (const dp of p.getElementsByTagNameNS("*", "docPr")) blocks.push({ k: "img", text: "", alt: normQ(attr(dp, "descr") || attr(dp, "title") || "").trim(), links: [] });
+    const pPr = kids(p, "pPr")[0];
+    const sid = pPr ? attr(kids(pPr, "pStyle")[0], "val") : null;
+    const sname = (sid && styles[sid]) || (sid || "").toLowerCase();
+    const outl = pPr ? attr(kids(pPr, "outlineLvl")[0], "val") : null;
+    const isList = pPr && kids(pPr, "numPr").length > 0;
+    let k = inTable ? "td" : isList ? "li" : "p";
+    const hm = sname.match(/heading\s*(\d)/) || (sid || "").match(/^Heading(\d)$/);
+    if (sname === "title") k = "h1";
+    else if (hm) k = "h" + Math.min(4, Number(hm[1]));
+    else if (outl != null && !inTable) k = "h" + Math.min(4, Number(outl) + 1);
+    const { text, links } = paraText(p);
+    const t = text.replace(/\s+/g, " ").trim();
+    if (!t) return;
+    blocks.push({ k, text: t, links: links.filter(l => l.href && l.text.trim()).map(l => ({ href: l.href, text: l.text.replace(/\s+/g, " ").trim() })) });
+  }
+  for (const c of body.childNodes) {
+    if (c.nodeType !== 1) continue;
+    if (c.localName === "p") addPara(c, false);
+    else if (c.localName === "tbl") { blocks.push({ k: "table", text: "", links: [] }); for (const p of c.getElementsByTagNameNS("*", "p")) addPara(p, true); }
+    else if (c.localName === "sdt") for (const p of c.getElementsByTagNameNS("*", "p")) addPara(p, false);
+  }
+  return blocks;
+}
+function parsePaste(txt) {
+  const blocks = []; let inTable = false;
+  for (let line of String(txt).split(/\r?\n/)) {
+    line = line.trim(); if (!line) { inTable = false; continue; }
+    let k = "p", m;
+    if ((m = line.match(/^!\[([^\]]*)\]\([^)]*\)$/))) { blocks.push({ k: "img", text: "", alt: m[1].trim(), links: [] }); continue; }
+    if (/^\[(image|img|graphic|screenshot)[^\]]*\]$/i.test(line)) { blocks.push({ k: "img", text: "", alt: "", links: [] }); continue; }
+    if (/^\|.*\|$/.test(line)) { if (/^\|[\s:|-]+\|$/.test(line)) continue; if (!inTable) blocks.push({ k: "table", text: "", links: [] }); inTable = true; k = "td"; line = line.replace(/^\||\|$/g, "").split("|").map(s => s.trim()).join(" · "); }
+    else inTable = false;
+    if ((m = line.match(/^(#{1,4})\s+(.*)$/))) { k = "h" + m[1].length; line = m[2]; }
+    else if ((m = line.match(/^([-*•]|\d+[.)])\s+(.*)$/))) { k = "li"; line = m[2]; }
+    const links = []; let text = "", last = 0, mm; const re = /\[([^\]]+)\]\(([^)\s]+)\)/g;
+    while ((mm = re.exec(line))) { text += line.slice(last, mm.index); links.push({ href: mm[2], text: mm[1] }); text += mm[1]; last = re.lastIndex; }
+    text += line.slice(last);
+    blocks.push({ k, text: text.replace(/\s+/g, " ").trim(), links });
+  }
+  return blocks;
+}
+function toISODate(v) {
+  if (v == null || v === "") return "";
+  if (typeof v === "number" && v > 20000 && v < 80000) return new Date(Math.round((v - 25569) * 864e5)).toISOString().slice(0, 10);
+  const s = String(v).trim(); if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+  const t = Date.parse(s); return Number.isFinite(t) ? new Date(t).toISOString().slice(0, 10) : "";
+}
+const isOld = (iso) => !!iso && (Date.now() - Date.parse(iso)) / 864e5 > 180;
+function pageToBlocks(pg) {
+  const K = ["h2", "h3", "p", "li"];
+  const blocks = [{ k: "h1", text: String(pg.t || "").replace(/\s*[-|]\s*Moz$/, ""), links: [] }];
+  pg.b.forEach(b => blocks.push({ k: K[b[0]] || "p", text: b[1], links: (b[2] || []).map(([h, t]) => ({ href: h, text: t })) }));
+  return blocks;
+}
+function buildDraft(blocks, source, opts = {}) {
+  blocks = blocks.map((b, i) => ({ ...b, id: "B" + (i + 1), text: normQ(b.text), links: (b.links || []).map(l => ({ ...l, text: normQ(l.text) })) }));
+  let start = -1;
+  blocks.forEach((b, i) => { if (b.k === "h1") start = i; });
+  if (start < 0) { const f = blocks.findIndex(b => b.text.length > 3); if (f >= 0 && blocks[f].text.length < 140 && !/^h[2-4]$/.test(blocks[f].k)) { blocks[f].k = "h1"; start = f; } }
+  const d = { blocks, source, start: Math.max(0, start), imagesKnown: opts.imagesKnown !== false, livePath: opts.livePath || "", published: opts.published || "" };
+  zoneDraft(d);
+  return d;
+}
+function zoneDraft(d) {
+  const blocks = d.blocks, start = d.start, art = blocks.slice(start);
+  d.title = art[0] ? art[0].text : "Untitled draft";
+  let seenH2 = false, zone = "intro", head = "";
+  const hasH2 = art.some(b => b.k === "h2");
+  blocks.forEach((b, i) => {
+    b.head = "";
+    if (i < start) { b.zone = "brief"; return; }
+    if (i === start && /^h/.test(b.k)) { b.zone = "title"; return; }
+    if (b.k === "h1") { b.zone = "title"; return; }
+    if (b.k === "h2" || (!hasH2 && b.k === "h3")) { seenH2 = true; head = b.text; zone = CONCL_RE.test(b.text) ? "concl" : "body"; b.zone = "head"; b.head = head; return; }
+    if (/^h\d$/.test(b.k)) { b.zone = "head"; b.head = head; return; }
+    b.zone = seenH2 ? zone : "intro"; b.head = head;
+  });
+  d.art = blocks.filter(b => b.zone !== "brief");
+  const linksAll = d.art.flatMap(b => b.links.map(l => ({ ...l, block: b.id })));
+  d.internal = [...new Set(linksAll.filter(l => isMozHref(l.href)).map(l => normPath(l.href)))];
+  d.external = linksAll.filter(l => /^https?:/i.test(l.href) && !isMozHref(l.href));
+  d.words = d.art.filter(b => !/^h/.test(b.k)).reduce((a, b) => a + words(b.text), 0);
+  d.stats = draftStats(d);
+  return d;
+}
+function draftStats(d) {
+  const art = d.art;
+  const paras = art.filter(b => b.k === "p");
+  const longParas = paras.filter(b => words(b.text) > 110);
+  // longest run of prose with no visual break (image, table, list, subheading)
+  let run = 0, longest = 0, longestAt = "";
+  art.forEach(b => {
+    if (b.k === "p") { run += words(b.text); if (run > longest) { longest = run; longestAt = b.head; } }
+    else if (b.k === "img" || b.k === "table" || b.k === "li" || /^h[2-4]$/.test(b.k)) run = 0;
+  });
+  const firstH2 = art.findIndex(b => b.k === "h2");
+  const introWords = art.slice(1, firstH2 < 0 ? art.length : firstH2).filter(b => !/^h/.test(b.k)).reduce((a, b) => a + words(b.text), 0);
+  const imgs = art.filter(b => b.k === "img");
+  const h2s = art.filter(b => b.k === "h2");
+  return {
+    words: d.words, h2: h2s.length, h3: art.filter(b => b.k === "h3").length,
+    paragraphs: paras.length, avgPara: paras.length ? Math.round(paras.reduce((a, b) => a + words(b.text), 0) / paras.length) : 0,
+    longParas: longParas.length, longestRun: longest, longestRunAt: longestAt,
+    lists: art.filter(b => b.k === "li").length, tables: art.filter(b => b.k === "table").length,
+    images: d.imagesKnown ? imgs.length : null, imagesNoAlt: d.imagesKnown ? imgs.filter(b => !b.alt).length : null,
+    wordsPerImage: d.imagesKnown && imgs.length ? Math.round(d.words / imgs.length) : null,
+    internal: d.internal.length, external: d.external.length, introWords,
+    questionH2: h2s.filter(b => /\?\s*$/.test(b.text) || /^(what|why|how|when|which|who|where|can|do|does|is|are|should)\b/i.test(b.text)).length,
+  };
+}
+// draft as numbered lines for Claude, with links inline as markdown
+function blockWithLinks(b) {
+  let t = b.text;
+  for (const l of b.links) { const i = t.indexOf(l.text); if (i >= 0 && l.text) t = t.slice(0, i) + `[${l.text}](${l.href})` + t.slice(i + l.text.length); }
+  return t;
+}
+function draftForClaude(d, maxChars = 70000) {
+  const out = [];
+  d.art.forEach(b => {
+    if (b.k === "h1") out.push(`# ${b.text}`);
+    else if (b.k === "h2") out.push(`\n## ${b.text}`);
+    else if (/^h[34]$/.test(b.k)) out.push(`### ${b.text}`);
+    else if (b.k === "img") out.push(`[${b.id}] (IMAGE${b.alt ? `, alt text: "${b.alt}"` : ", no alt text"})`);
+    else if (b.k === "table") out.push(`[${b.id}] (TABLE starts)`);
+    else out.push(`[${b.id}] (${b.k === "li" ? "list item" : b.k === "td" ? "table cell" : b.zone === "intro" ? "intro paragraph" : "paragraph"}) ${blockWithLinks(b)}`);
+  });
+  let s = out.join("\n");
+  if (s.length > maxChars) s = s.slice(0, maxChars) + "\n[…draft truncated]";
+  return s;
+}
+
+// ================= input UI =================
+function setInput(kind) {
+  document.querySelectorAll("[data-in]").forEach(b => b.setAttribute("aria-pressed", b.dataset.in === kind ? "true" : "false"));
+  document.querySelectorAll("[data-pane]").forEach(p => p.hidden = p.dataset.pane !== kind);
+}
+function showDraft(d) {
+  S.draft = d;
+  $("draft-empty").hidden = true; $("draft-loaded").hidden = false;
+  $("d-title").textContent = d.title;
+  const st = d.stats;
+  $("d-meta").textContent = `${fmt(st.words)} words · ${st.h2} H2 sections · ${st.images == null ? "images not available for live pages" : st.images + " image" + (st.images === 1 ? "" : "s")} · ${st.internal} internal and ${st.external} external links · from ${d.source}`;
+  if (d.livePath) $("d-url").value = full(d.livePath);
+  $("d-published").value = /^\d{4}-\d{2}-\d{2}/.test(d.published || "") ? d.published.slice(0, 10) : "";
+  const old = isOld(d.published);
+  $("d-refresh").checked = old;
+  $("d-refresh-hint").textContent = d.published ? `Published ${d.published.slice(0, 10)}${old ? ": over 6 months old, so refresh feedback is on." : "."}` : "Tick this for an older article, or it turns on automatically when the website library shows it's over 6 months old.";
+  const starts = d.blocks.map((b, i) => [b, i]).filter(([b]) => /^h[12]$/.test(b.k));
+  $("d-start").innerHTML = starts.map(([b, i]) => `<option value="${i}" ${i === d.start ? "selected" : ""}>${b.k.toUpperCase()} · ${esc(b.text.slice(0, 90))}</option>`).join("");
+  $("d-start-wrap").hidden = starts.length < 2;
+  $("d-brief").textContent = d.start > 0 ? `${d.start} blocks above the article (brief or outline) are ignored.` : "";
+  $("d-outline").innerHTML = d.art.filter(b => /^h[234]$/.test(b.k)).map(b => `<div class="${b.k === "h2" ? "h2" : "h3"}">${esc(b.text)}</div>`).join("") || '<div class="muted small">No headings found.</div>';
+}
+async function loadFile(file) {
+  if (!file) return;
+  if (!/\.docx$/i.test(file.name)) { toast("Choose a .docx file, or paste the text."); return; }
+  try { showDraft(buildDraft(await parseDocx(await file.arrayBuffer()), file.name)); pageNotice(null, ""); toast("Draft loaded."); }
+  catch (e) { pageNotice("err", `<p>Couldn't read that file: ${esc(e.message || e)}</p>`); }
+}
+
+// ================= live pages =================
+async function loadLiveUrl() {
+  const raw = $("live-url").value.trim();
+  if (!/^https?:\/\//i.test(raw)) { toast("Paste a full URL starting with https://"); return; }
+  const btn = $("url-btn"); btn.disabled = true; btn.textContent = "Loading…";
+  try {
+    const { page } = await api("page", { url: raw });
+    let host = ""; try { host = new URL(page.url).hostname.replace(/^www\./, ""); } catch (e) {}
+    const own = siteDomain() && host === siteDomain();
+    showDraft(buildDraft(page.blocks, host + " (live)", { imagesKnown: true, livePath: own ? normPath(page.url) : "", published: page.published || "" }));
+    if (!own) pageNotice("warn", `<p>This page is on ${esc(host)}, not ${esc(siteDomain() || "your site")}. Linking suggestions and overlap use ${esc(siteDomain() || "the site in Settings")}.</p>`); else pageNotice(null, "");
+    S.draft.schema = page.schema || [];
+    toast("Live page loaded.");
+  } catch (e) { pageNotice("err", `<p>Couldn't load that page: ${esc(e.message)}. You can paste the text instead.</p>`); }
+  finally { btn.disabled = false; btn.textContent = "Load"; }
+}
+
+// ================= Moz API (user's token, via /api/moz) =================
+const moz = async (method, data) => (await api("moz", { method, data })).result;
+function errCopy(e) { return (e && e.message) || String(e); }
+async function getSerp(q) {
+  let r;
+  try { r = await moz("data.keyword.serp.fetch", { serp_query: SQ(q) }); if (!r || !r.serp || !(r.serp.results || []).length) throw new ApiError("empty", "empty"); }
+  catch (e) { if (e.code === "auth" || e.code === "no_token") throw e; r = await moz("data.keyword.serp.generate", { serp_query: SQ(q) }); }
+  return compactSerp(r);
+}
+const FEATURE_NAMES = { grid: "Image pack", images: "Image pack", video: "Video results", videos: "Video results", people_also_ask: "People Also Ask", accordion: "People Also Ask", featured_snippet: "Featured snippet", knowledge_panel: "Knowledge panel", top_stories: "Top stories", local_pack: "Local pack", shopping: "Shopping", related_searches: "Related searches", ai_overview: "AI Overview", discussions: "Discussions and forums", twitter: "X posts", sitelinks: "Sitelinks" };
+function compactSerp(r) {
+  const s = r.serp || r, results = s.results || [];
+  const organic = [], paa = [], features = new Set(), related = [];
+  for (const x of results) {
+    const kids = x.results || [];
+    if (x.type === "regular") {
+      const tr = x.traits || [];
+      organic.push({ pos: x.rank, title: x.title || "", url: x.url || "", snippet: String(x.description || "").replace(/\s*Read more\s*$/, ""), da: x.url_metrics ? x.url_metrics.domain_authority : null, ba: x.brand_authority, traits: tr });
+      if (tr.includes("video")) features.add("Video results");
+      continue;
+    }
+    if (kids.some(k => k.type === "people_also_ask") || x.type === "people_also_ask") { kids.forEach(k => k.question && paa.push(k.question)); if (x.question) paa.push(x.question); features.add("People Also Ask"); continue; }
+    if ((x.related_searches || []).length) { x.related_searches.forEach(q => related.push(typeof q === "string" ? q : (q.query || q.title || ""))); features.add("Related searches"); continue; }
+    const t = (kids[0] && kids[0].type) || x.type;
+    features.add(FEATURE_NAMES[t] || FEATURE_NAMES[x.type] || (x.title ? x.title : String(x.type || "").replace(/_/g, " ")));
+  }
+  const m = s.metrics || {};
+  return { query: (r.serp_query || {}).keyword || "", collected: (s.metadata || {}).collected_at || "", volume: m.volume ?? null, difficulty: m.difficulty ?? null, intent: m.intent || null, organic: organic.filter(o => o.pos != null).slice(0, 10), paa: [...new Set(paa)], features: [...features].filter(Boolean), related: related.filter(Boolean).slice(0, 10) };
+}
+async function getSuggestions(q) {
+  const r = await moz("data.keyword.suggestion.list", { serp_query: SQ(q), page: { limit: 50 } });
+  return ((r && r.suggestions) || []).map(x => x.keyword).filter(k => k && k.toLowerCase() !== q.toLowerCase());
+}
+async function getVolume(q) {
+  try { const r = await moz("data.keyword.metrics.fetch", { serp_query: SQ(q) }); const m = r.keyword_metrics || {}; return { q, volume: m.volume ?? null }; }
+  catch (e) { return { q, volume: null }; }
+}
+async function getRanking(path) {
+  const r = await moz("data.site.ranking-keyword.list", { target_query: { query: siteDomain() + path, scope: "url", locale: "en-US" }, options: { sort: "volume" }, page: { limit: 50 } });
+  return (r.ranking_keywords || []).map(k => ({ keyword: k.keyword, pos: k.rank_position, volume: k.volume }));
+}
+async function vetDomains(domains) {
+  const list = [...new Set(domains.map(d => domainOf(d)).filter(d => d && d.includes(".")))].slice(0, 25);
+  if (!list.length) return new Map();
+  const r = await moz("data.site.metrics.fetch.multiple", { site_queries: list.map(d => ({ query: d, scope: "domain" })) });
+  const out = new Map();
+  (r.results_by_site || []).forEach(x => { const d = domainOf((x.site_query.original_site_query || x.site_query).query); const m = x.site_metrics || {}; out.set(d, { da: m.domain_authority, spam: m.spam_score }); });
+  return out;
+}
+
+// ================= Claude (user's key, via /api/claude) =================
+const siteCtx = () => ({ site: siteDomain(), brand: brand() });
+async function task(name, ctx) {
+  const out = await api("claude", { task: name, ctx: { ...siteCtx(), ...ctx }, model: CFG.model, webSearch: CFG.web !== false });
+  const j = out.json || {}; j._sources = out.sources || []; j._searches = out.searches || 0;
+  return j;
+}
+async function understand(d) {
+  const outline = d.art.filter(b => /^h[1-3]$/.test(b.k)).map(b => (b.k === "h1" ? "# " : b.k === "h2" ? "## " : "### ") + b.text).join("\n");
+  const intro = d.art.filter(b => !/^h/.test(b.k) && b.k !== "img").slice(0, 8).map(b => b.text).join("\n");
+  const out = await task("understand", { outline, intro });
+  return { summary: String(out.summary || ""), core: (out.core_phrases || []).map(String).filter(Boolean).slice(0, 12), related: (out.related_phrases || []).map(String).filter(Boolean).slice(0, 10), topic: String(out.topic || d.title), main_query: String(out.main_query || d.title).toLowerCase(), fanout: (out.fanout || []).slice(0, 4).map(s => String(s).toLowerCase()), content_type: String(out.content_type || ""), audience: String(out.audience || ""), angle: String(out.angle || "") };
+}
+function findAnchor(text, anchor) {
+  if (!anchor) return -1;
+  const a = normQ(anchor).trim();
+  let i = text.indexOf(a); if (i >= 0) return i;
+  return text.toLowerCase().indexOf(a.toLowerCase());
+}
+function verifyLinks(list, d, lib) {
+  const byId = new Map(d.blocks.map(b => [b.id, b])), libById = new Map((lib || []).map(r => [r.id, r]));
+  const excluded = new Set([...d.internal, d.livePath].filter(Boolean));
+  const used = new Set(), rows = [];
+  (list || []).forEach(s => {
+    const b = byId.get(String(s.block || "").trim()), r = libById.get(String(s.lib || "").trim());
+    if (!b || !r || excluded.has(r.u) || used.has(r.u)) return;
+    if (b.zone !== "body" || /^h/.test(b.k) || b.k === "img") return;
+    if (findAnchor(b.text, s.anchor) < 0) return;
+    used.add(r.u);
+    rows.push({ block: b.id, head: b.head, anchor: String(s.anchor).trim(), url: r.u, type: r.s, title: r.t, reason: String(s.reason || ""), context: b.text });
+  });
+  return rows.sort((a, b) => (Number(a.block.slice(1)) - Number(b.block.slice(1))));
+}
+async function checkInbound(cands, title, url, summary) {
+  const BATCH = 15, out = [], batches = [];
+  for (let i = 0; i < cands.length; i += BATCH) batches.push(cands.slice(i, i + BATCH));
+  await Promise.all(batches.map(async (chunk) => {
+    const items = chunk.map((r, j) => { const s0 = Math.max(0, r.ms - 350), e0 = Math.min(r.text.length, r.me + 350); return { id: j + 1, page_title: r.t, page_url: r.u, section: r.s, published: r.d, section_heading: r.head || "", text: (s0 > 0 ? "…" : "") + r.text.slice(s0, e0) + (e0 < r.text.length ? "…" : ""), matched_phrase: r.text.slice(r.ms, r.me) }; });
+    const res = await task("inbound", { title, url: url ? full(url) : "", summary, items });
+    const arr = Array.isArray(res) ? res : (res && res.results) || [];
+    chunk.forEach((r, j) => {
+      const o = arr.find(x => Number(x.id) === j + 1);
+      if (!o || !o.keep) return;
+      let i = findAnchor(r.text, o.anchor), a = i >= 0 ? r.text.slice(i, i + normQ(o.anchor).trim().length) : "";
+      if (!a || words(a) > 8) { i = r.ms; a = r.text.slice(r.ms, r.me); }
+      const edit = normQ(String(o.edit || "").trim());
+      out.push({ url: r.u, title: r.t, type: r.s, year: String(r.d || "").slice(0, 4), clicks: null, head: r.head, text: r.text, as: i, anchor: a, edit: edit && edit.includes(a) ? edit : "", reason: String(o.reason || ""), conf: String(o.confidence || "").toLowerCase() });
+    });
+  }));
+  const C = { high: 0, medium: 1, low: 2 };
+  return out.sort((a, b) => (C[a.conf] ?? 3) - (C[b.conf] ?? 3));
+}
+
+// ================= pipeline =================
+const STEP_IC = { wait: "·", run: "", ok: "✓", err: "!", skip: "–" };
+function stepsUI(list) {
+  $("run-panel").hidden = false;
+  $("run-steps").innerHTML = list.map(s => `<div class="st" id="st-${s.id}"><span class="ic wait">${STEP_IC.wait}</span><span>${esc(s.label)}</span><span class="small muted" data-msg></span></div>`).join("");
+}
+function step(id, state, msg) {
+  const el = $("st-" + id); if (!el) return;
+  const ic = el.querySelector(".ic");
+  ic.className = "ic " + (state === "run" ? "" : state);
+  ic.innerHTML = state === "run" ? '<span class="spinner"></span>' : STEP_IC[state] || "";
+  el.querySelector("[data-msg]").textContent = msg ? " · " + msg : "";
+}
+async function runReview() {
+  if (!S.draft || S.running) return;
+  if (!settingsReady()) { toast("Add your keys, model and domain first."); location.hash = "#settings"; return; }
+  const d = S.draft;
+  const urlVal = $("d-url").value.trim();
+  if (urlVal) { try { const u = new URL(urlVal); if (u.hostname.replace(/^www\./, "") === siteDomain()) d.livePath = normPath(urlVal); } catch (e) {} }
+  S.running = true; $("run-btn").disabled = true; pageNotice(null, "");
+  const steps = [
+    { id: "u", label: "Claude: working out the topic and the questions it answers" },
+    { id: "serp", label: "Moz API: US SERP, intent and People Also Ask" },
+    { id: "comp", label: "Reading the full text of the top-ranking pages" },
+    { id: "sugg", label: "Moz API: follow-up questions and their search volume" },
+    ...(d.livePath ? [{ id: "rank", label: "Moz API: what this page ranks for today" }] : []),
+    { id: "site", label: `Site index: ${siteDomain()} (pages, overlap, keywords it ranks for)` },
+    { id: "a", label: `Claude${CFG.web !== false ? " + web search" : ""}: unique value, evidence and trust` },
+    { id: "b", label: "Claude: search intent, passages, reading experience and graphic ideas" },
+    { id: "c", label: "Claude: links from this post and overlap" },
+    { id: "in", label: "Site index + Claude: existing pages that should link to this post" },
+    { id: "f", label: `Claude${CFG.web !== false ? " + web search" : ""}: refresh plan (older articles)` },
+    { id: "vet", label: "Moz API: Domain Authority and Spam Score for suggested sources" },
+  ];
+  stepsUI(steps);
+  const R = { id: Date.now().toString(36), at: new Date().toISOString(), title: d.title, source: d.source, livePath: d.livePath, stats: d.stats, imagesKnown: d.imagesKnown, site: siteDomain(), brand: brand(), model: CFG.model, errors: [] };
+  let published = $("d-published").value || d.published || "";
+  const refreshTicked = $("d-refresh").checked;
+  const fail = (id, e) => { const m = errCopy(e); step(id, "err", m); R.errors.push(m); };
+  try {
+    step("u", "run");
+    try { R.u = await understand(d); step("u", "ok", `“${R.u.main_query}” · ${R.u.content_type}`); }
+    catch (e) { fail("u", e); throw { fatal: true }; }
+
+    const draftText = draftForClaude(d);
+    const heads = d.art.filter(b => /^h/.test(b.k)).map(b => b.text).join(" \n");
+    const bodyText = d.art.filter(b => !/^h/.test(b.k)).map(b => b.text).join(" \n").slice(0, 60000);
+
+    // Moz + competitors
+    step("serp", "run"); step("sugg", "run"); if (d.livePath) step("rank", "run");
+    const pSerp = getSerp(R.u.main_query).then(async s => {
+      R.serp = s; step("serp", "ok", `${s.organic.length} results · ${s.paa.length} PAA · ${s.features.length} features`);
+      step("comp", "run", `${s.organic.length} pages`);
+      try {
+        const { competitors } = await api("competitors", { results: s.organic.map(o => ({ pos: o.pos, url: o.url, title: o.title })) });
+        R.competitors = competitors.filter(c => c.ok);
+        R.competitorsSkipped = competitors.filter(c => !c.ok).map(c => ({ url: c.url, reason: c.reason }));
+        step("comp", "ok", `${R.competitors.length} read${R.competitorsSkipped.length ? `, ${R.competitorsSkipped.length} skipped (blocked, video or social)` : ""}`);
+      } catch (e) { fail("comp", e); }
+    }).catch(e => { fail("serp", e); step("comp", "skip", "no SERP"); });
+    const pSugg = (async () => {
+      const [sugg, vols] = await Promise.all([getSuggestions(R.u.main_query).catch(() => []), Promise.all(R.u.fanout.map(getVolume))]);
+      R.suggestions = sugg; R.fanout = vols;
+      step("sugg", "ok", `${sugg.length} suggestions · ${vols.length} fan-out searches`);
+    })().catch(e => fail("sugg", e));
+    const pRank = d.livePath ? getRanking(d.livePath).then(r => { R.ranking = r; step("rank", "ok", `${r.length} keywords`); }).catch(e => fail("rank", e)) : Promise.resolve();
+
+    // Site index (crawls once if needed) → site data
+    step("site", "run");
+    const pSite = (async () => {
+      let st = S.site;
+      try { st = await api("site?domain=" + encodeURIComponent(siteDomain())); S.site = st; } catch (e) {}
+      if (!st || !st.ready || st.crawling) {
+        step("site", "run", st && st.ready ? "refreshing the index" : "indexing your site for the first time (1–5 minutes, then cached 30 days)");
+        await indexSite(s => { if (s.crawling) step("site", "run", `indexing ${fmt(s.crawling.done)}/${fmt(s.crawling.total)} URLs`); });
+      }
+      const sd = await api("site/data", { domain: siteDomain(), heads, text: bodyText, query: `${R.u.topic} ${R.u.main_query}`, queries: [R.u.main_query, ...R.u.fanout], selfPath: d.livePath || "", internal: d.internal });
+      if (!sd.ready) throw new ApiError("The site index isn't ready yet.", "not_ready");
+      R.lib = sd.library; R.siteMatches = sd.matches; R.siteKeywords = (sd.siteKeywords || []).map(k => ({ keyword: k.keyword, volume: k.volume, url: k.url, pos: k.pos }));
+      if (sd.self) { R.siteRow = { published: sd.self.d }; if (!published && sd.self.d) published = sd.self.d; }
+      step("site", "ok", `${fmt(sd.pages)} pages · ${R.siteMatches.length} related · ${R.siteKeywords.length} ranking keywords on this topic${sd.kwError ? " (Moz keywords unavailable)" : ""}`);
+      return sd;
+    })().catch(e => { R.lib = []; R.siteMatches = []; R.siteKeywords = []; fail("site", e); return null; });
+
+    await Promise.all([pSerp, pSugg, pRank]);
+    // follow-up candidates
+    const fc = [], seen = new Set();
+    const addF = (q, src, volume) => { const k = String(q || "").toLowerCase().trim(); if (!k || seen.has(k)) return; seen.add(k); fc.push({ q, src, volume }); };
+    (R.serp ? R.serp.paa : []).forEach(q => addF(q, "People Also Ask"));
+    (R.fanout || []).forEach(f => addF(f.q, "Fan-out", f.volume));
+    (R.suggestions || []).filter(s => /^(what|why|how|when|which|who|where|can|do|does|is|are|should|will)\b/i.test(s) || s.split(" ").length >= 4).slice(0, 25).forEach(s => addF(s, "Moz suggestion"));
+    if (!published && d.livePath) await Promise.race([pSite, sleep(20000)]);
+    if (!published && R.siteRow && R.siteRow.published) published = R.siteRow.published;
+    R.published = published;
+    R.refresh = refreshTicked || isOld(published);
+    const base = { u: R.u, serp: R.serp, draftText, competitors: R.competitors || [], stats: d.stats };
+
+    step("a", "run"); step("b", "run");
+    const pA = task("value_trust", { ...base, siteMatches: R.siteMatches || [] }).then(x => { R.A = x; step("a", "ok", x._searches ? `${x._searches} web searches` : ""); }).catch(e => fail("a", e));
+    const pB = task("intent_structure", { ...base, followupCandidates: fc.slice(0, 40) }).then(x => { R.B = x; step("b", "ok"); }).catch(e => fail("b", e));
+    const pF = R.refresh ? (step("f", "run"), task("refresh", { ...base, published, ranking: R.ranking || [] }).then(x => { R.F = x; step("f", "ok", `${(x.net_new || []).length} net-new ideas · ${(x.outdated || []).length} outdated passages${x._searches ? ` · ${x._searches} web searches` : ""}`); }).catch(e => fail("f", e))) : (step("f", "skip", published ? `published ${published}, under 6 months old` : "not marked as a refresh"), Promise.resolve());
+    const pLinks = pSite.then(async sd => {
+      if (!sd) { step("c", "skip", "site index unavailable"); step("in", "skip", "site index unavailable"); return; }
+      step("c", "run"); step("in", "run", "searching the site index");
+      await Promise.all([
+        task("links", { draftText, livePath: d.livePath, internal: d.internal, libCands: R.lib, siteMatches: R.siteMatches, siteKeywords: R.siteKeywords }).then(x => { R.C = x; R.links = verifyLinks(x.links, d, R.lib); step("c", "ok", `${R.links.length} link suggestions`); }).catch(e => fail("c", e)),
+        (async () => {
+          const r = await api("site/inbound", { domain: siteDomain(), core: R.u.core.length ? R.u.core : [R.u.main_query], related: R.u.related, target: d.livePath || "" });
+          if (!r.ready || !r.candidates.length) { R.inbound = []; R.inboundNote = "No other page mentions this topic in its body text."; step("in", "ok", "no pages mention the topic"); return; }
+          step("in", "run", `Claude is checking the top ${r.candidates.length} of ${r.matched} pages that mention the topic`);
+          R.inbound = await checkInbound(r.candidates, d.title, d.livePath, R.u.summary || R.u.angle);
+          R.inboundNote = `${R.inbound.length} suggested from ${r.candidates.length} checked (${r.matched} pages mention the topic${d.livePath ? `; ${r.already} already link here` : ""})`;
+          step("in", "ok", `${R.inbound.length} pages should link here`);
+        })().catch(e => fail("in", e)),
+      ]);
+    });
+    await Promise.all([pA, pB, pF, pLinks]);
+
+    const doms = ((R.A && R.A.evidence) || []).map(e => e.source_url || e.source_domain).filter(Boolean);
+    if (doms.length) {
+      step("vet", "run");
+      try { const m = await vetDomains(doms); R.vetted = Object.fromEntries(m); step("vet", "ok", `${m.size} domains checked`); }
+      catch (e) { fail("vet", e); }
+    } else step("vet", "skip", "no sources to check");
+
+    S.review = R; saveHistory(R); renderFeedback(R);
+    location.hash = "#feedback";
+    toast(R.errors.length ? "Feedback ready (some data was unavailable)." : "Feedback ready.");
+  } catch (e) {
+    if (!(e && e.fatal)) pageNotice("err", `<p>The review stopped: ${esc(errCopy(e))}</p>`);
+  } finally { S.running = false; $("run-btn").disabled = false; }
+}
+const PRI = { high: 0, medium: 1, low: 2 };
+const factorLabel = (f) => { const g = GROUPS.find(g => g.factors[f]); return g ? g.factors[f] : f; };
+function allOpps(R) {
+  return [R.A, R.B, R.C].flatMap(x => (x && x.opportunities) || []).filter(o => o && FACTOR_GROUP[o.factor]).map(o => ({ ...o, priority: PRI[o.priority] != null ? o.priority : "medium" }));
+}
+function allWorking(R) { return [R.A, R.B, R.C].flatMap(x => (x && x.working) || []).filter(o => o && FACTOR_GROUP[o.factor]); }
+function quoteHtml(o) { return o.quote ? `<div class="quote">${o.block ? `<span class="small" style="font-style:normal">${esc(o.block)} · </span>` : ""}“${esc(o.quote)}”</div>` : ""; }
+function oppHtml(o, showGroup) {
+  const g = GROUPS.find(g => g.id === FACTOR_GROUP[o.factor]);
+  return `<div class="item ${esc(o.priority)}">
+    <div class="row"><span class="pill ${o.priority === "high" ? "bad" : o.priority === "medium" ? "warn" : "neutral"}">${esc(o.priority)}</span><span class="lbl">${showGroup && g ? esc(g.title) + " · " : ""}${esc(factorLabel(o.factor))}</span></div>
+    ${quoteHtml(o)}
+    <p>${esc(o.issue)}</p>
+    <div class="fix"><b>Fix:</b> ${esc(o.suggestion)}</div>
+  </div>`;
+}
+function workHtml(w) { return `<div class="item good"><span class="lbl">${esc(factorLabel(w.factor))}</span><p>${esc(w.point)}</p>${quoteHtml(w)}</div>`; }
+function intentBar(intent) {
+  if (!intent || !intent.all_intents) return "";
+  const C = { informational: "#1f5fd6", commercial: "#b4532a", transactional: "#1b7f55", navigational: "#a86a00" };
+  const all = intent.all_intents.slice().sort((a, b) => b.score - a.score);
+  return `<div class="intent" role="img" aria-label="Search intent">${all.map(i => `<i style="width:${Math.round(i.score * 100)}%;background:${C[i.label] || "#888"}" title="${esc(i.label)} ${Math.round(i.score * 100)}%"></i>`).join("")}</div>
+  <div class="legend">${all.map(i => `<span style="--c:${C[i.label] || "#888"}">${esc(i.label)} ${Math.round(i.score * 100)}%</span>`).join("")}</div>`;
+}
+function serpPanel(R) {
+  const s = R.serp;
+  const rank = R.ranking && R.ranking.length ? `<div class="sub-h">What this page ranks for (Moz, US) <span class="small muted">positions 11–20 are the quickest wins</span></div>
+    <div class="table-wrap"><table class="mini"><thead><tr><th>Keyword</th><th class="n">Position</th><th class="n">Volume</th></tr></thead><tbody>${R.ranking.slice(0, 15).map(k => `<tr${k.pos > 10 && k.pos <= 20 ? ' style="background:var(--warn-soft)"' : ""}><td>${esc(k.keyword)}</td><td class="n">${fmt(k.pos)}</td><td class="n">${fmt(k.volume)}</td></tr>`).join("")}</tbody></table></div>` : "";
+  const row = R.siteRow && R.siteRow.published ? `<p class="small muted" style="margin:0">Your site index: this page was published ${esc(R.siteRow.published)}</p>` : "";
+  const readSet = new Set((R.competitors || []).map(c => c.url));
+  if (!s) return `<div class="panel pad stack"><h2>SERP overview</h2><p class="muted small" style="margin:0">Moz SERP data wasn't available for this review.</p>${row}${rank}</div>`;
+  return `<div class="panel pad stack">
+    <div class="row between"><h2>SERP overview <span class="small muted">· Moz API, US desktop</span></h2><span class="small muted">“${esc(s.query)}” · ${fmt(s.volume)} searches/mo · collected ${esc(s.collected.slice(0, 10))}</span></div>
+    <div class="grid2">
+      <div class="stack">
+        <div><div class="sub-h">Search intent</div>${intentBar(s.intent) || '<span class="muted small">Unknown</span>'}</div>
+        <div><div class="sub-h">SERP features</div><div class="chips">${s.features.map(f => `<span class="chip">${esc(f)}</span>`).join("") || '<span class="muted small">None</span>'}</div></div>
+        <div><div class="sub-h">People Also Ask</div>${s.paa.length ? `<ul class="small" style="margin:0;padding-left:18px">${s.paa.map(q => `<li>${esc(q)}</li>`).join("")}</ul>` : '<span class="muted small">None shown</span>'}</div>
+        ${row}
+      </div>
+      <div class="stack">
+        <div class="sub-h">Top 10 (what the draft is compared with) <span class="small muted">${(R.competitors || []).length} full articles read</span></div>
+        <div class="table-wrap"><table class="mini"><thead><tr><th class="n">#</th><th>Page</th><th class="n">DA</th></tr></thead><tbody>${s.organic.map(o => `<tr${R.site && domainOf(o.url) === R.site ? ' style="background:var(--accent-soft)"' : ""}><td class="n">${fmt(o.pos)}</td><td><span class="t">${safeUrl(o.url) ? `<a href="${esc(o.url)}" target="_blank" rel="noopener">${esc(o.title || domainOf(o.url))}</a>` : esc(o.title)}</span><span class="u">${esc(domainOf(o.url))}${o.traits && o.traits.includes("video") ? " · video" : ""}${readSet.has(o.url) ? " · full text read" : ""}</span></td><td class="n">${fmt(o.da)}</td></tr>`).join("")}</tbody></table></div>
+      </div>
+    </div>
+    ${rank}
+  </div>`;
+}
+function groupExtras(gid, R) {
+  const A = R.A || {}, B = R.B || {}, C = R.C || {};
+  if (gid === "value") {
+    const u = A.unique_points || [], c = A.commodity_points || [], miss = A.missing_points || [], assets = A.assets || [];
+    return `${u.length || c.length ? `<div class="grid2"><div><div class="sub-h">Only this draft says</div><ul class="small" style="margin:0;padding-left:18px">${u.map(x => `<li>${esc(x)}</li>`).join("") || "<li class='muted'>Nothing clearly unique yet</li>"}</ul></div><div><div class="sub-h">Every ranking page already says</div><ul class="small" style="margin:0;padding-left:18px">${c.map(x => `<li>${esc(x)}</li>`).join("") || "<li class='muted'>—</li>"}</ul></div></div>` : ""}
+    ${miss.length ? `<div><div class="sub-h">Ranking pages cover it; this draft doesn't</div><ul class="small" style="margin:0;padding-left:18px">${miss.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>` : ""}
+    ${assets.length ? `<div><div class="sub-h">Net-new asset ideas</div><div class="cards">${assets.map(a => `<div class="card"><div class="row"><span class="pill claude">${esc(a.type)}</span><span class="pill ${a.effort === "low" ? "good" : a.effort === "high" ? "bad" : "warn"}">${esc(a.effort)} effort</span></div><h4>${esc(a.title)}</h4><p>${esc(a.what)}</p><p class="muted">${esc(a.why_unique)}</p>${a.moz_api ? `<p class="small"><b>Moz data:</b> ${esc(a.moz_api)}</p>` : ""}</div>`).join("")}</div></div>` : ""}`;
+  }
+  if (gid === "trust") {
+    const ev = A.evidence || [];
+    if (!ev.length) return "";
+    return `<div><div class="sub-h">Evidence to add <span class="small muted">sources checked with Moz Domain Authority and Spam Score</span></div>
+    <div class="table-wrap"><table class="mini"><thead><tr><th>Claim</th><th>Needs</th><th>What to add</th><th>Possible source</th></tr></thead><tbody>${ev.map(e => {
+      const v = (e.source_url || e.source_domain) && R.vetted ? R.vetted[domainOf(e.source_url || e.source_domain)] : null;
+      const badge = v ? `<div class="small">DA ${fmt(v.da)} · Spam <span class="${v.spam >= 31 ? "src-bad" : v.spam >= 11 ? "src-warn" : "src-ok"}">${v.spam < 0 ? "n/a" : fmt(v.spam) + "%"}</span></div>` : (e.source_domain ? '<div class="small muted">not checked</div>' : "");
+      return `<tr><td class="sentence"><span class="small muted">${esc(e.block)}</span> “${esc(e.claim)}”</td><td><span class="pill neutral">${esc(e.need)}</span></td><td class="why" style="color:inherit">${esc(e.suggestion)}</td><td>${safeUrl(e.source_url) ? `<a href="${esc(e.source_url)}" target="_blank" rel="noopener">${esc(e.source_name || domainOf(e.source_url))}</a>` : esc(e.source_name || "Find a primary source")}${e.source_quote ? `<div class="small">“${esc(e.source_quote)}”</div>` : ""}${e.source_domain || e.source_url ? `<div class="small muted">${esc(domainOf(e.source_url || e.source_domain))}</div>` : ""}${badge}</td></tr>`;
+    }).join("")}</tbody></table></div><p class="small muted" style="margin:6px 0 0">${(R.A && R.A._searches) ? `Linked sources were found by Claude's web search (${R.A._searches} searches). Open each one and confirm the figure or quote before citing.` : "Web search was off: named sources come from Claude's knowledge. Confirm each one before citing."}</p></div>`;
+  }
+  if (gid === "answer") {
+    const op = B.opening, fu = B.followups || [];
+    const vcls = op && /early/.test(op.verdict) ? "good" : op && /late/.test(op.verdict) ? "warn" : "bad";
+    return `${op ? `<div class="card"><div class="row"><span class="pill ${vcls}">${esc(op.verdict)}</span>${op.where ? `<span class="small muted">core answer first appears at ${esc(op.where)}</span>` : ""}</div>${op.suggested_opening ? `<p><b>A direct opening you could adapt:</b> ${esc(op.suggested_opening)}</p>` : ""}</div>` : ""}
+    ${fu.length ? `<div><div class="sub-h">Follow-up questions</div><div class="table-wrap"><table class="mini"><thead><tr><th>Question</th><th>Source</th><th>Covered</th><th>Suggestion</th></tr></thead><tbody>${fu.map(f => { const c = String(f.covered || "").toLowerCase(); const cl = c === "yes" ? "yes" : c === "partly" ? "partly" : "no"; return `<tr><td>${esc(f.question)}</td><td class="small muted">${esc(f.source)}</td><td><span class="tick ${cl}">${cl === "yes" ? "✓ yes" : cl === "partly" ? "~ partly" : "✗ no"}</span>${f.where ? `<div class="small muted">${esc(f.where)}</div>` : ""}</td><td class="why" style="color:inherit">${esc(f.suggestion || "")}</td></tr>`; }).join("")}</tbody></table></div></div>` : ""}`;
+  }
+  if (gid === "reading") {
+    const st = R.stats || {};
+    const fact = (k, v, flag) => `<div class="fact${flag ? " flag" : ""}"><div class="k">${esc(k)}</div><div class="v">${v}</div></div>`;
+    return `<div class="facts">
+      ${fact("Words", fmt(st.words))}
+      ${fact("Avg paragraph", fmt(st.avgPara) + " words", st.avgPara > 80)}
+      ${fact("Paragraphs over 110 words", fmt(st.longParas), st.longParas > 2)}
+      ${fact("Longest text-only stretch", fmt(st.longestRun) + " words", st.longestRun > 450)}
+      ${fact("Images", st.images == null ? "n/a" : fmt(st.images), st.images != null && st.words > 800 && (st.images === 0 || st.wordsPerImage > 500))}
+      ${fact("Images without alt text", st.imagesNoAlt == null ? "n/a" : fmt(st.imagesNoAlt), st.imagesNoAlt > 0)}
+      ${fact("Lists · tables", `${fmt(st.lists)} · ${fmt(st.tables)}`)}
+    </div>
+`;
+  }
+  if (gid === "connect") {
+    const ov = C.overlap, links = R.links || [];
+    const vcls = ov && ov.verdict === "distinct" ? "good" : ov && ov.verdict === "duplicate" ? "bad" : "warn";
+    return `${ov ? `<div class="card"><div class="row"><span class="pill ${vcls}">${esc(ov.verdict)}</span><span class="small muted">vs ${esc(R.site || "your site")}</span></div><p>${esc(ov.note)}</p>${(ov.pages || []).length ? `<ul class="small" style="margin:0;padding-left:18px">${ov.pages.map(p => `<li>${linkTo(normPath(p.url), normPath(p.url))} · <b>${esc(p.relationship)}</b>: ${esc(p.note)}</li>`).join("")}</ul>` : ""}</div>` : ""}
+    ${(R.siteKeywords || []).length ? `<details class="small"><summary>Keywords ${esc(R.site || "your site")} already ranks for on this topic (${R.siteKeywords.length})</summary><div class="table-wrap" style="margin-top:6px"><table class="mini"><thead><tr><th>Keyword</th><th class="n">Volume</th><th>Ranking page</th><th class="n">Pos</th></tr></thead><tbody>${R.siteKeywords.map(k => `<tr><td>${esc(k.keyword)}${k.cannibalized ? ' <span class="pill bad">cannibalized</span>' : ""}</td><td class="n">${fmt(k.volume)}</td><td>${linkTo(normPath(k.url), normPath(k.url))}</td><td class="n">${fmt(k.pos)}</td></tr>`).join("")}</tbody></table></div></details>` : ""}
+    <div><div class="sub-h">Links from this post <span class="row"><span class="small muted">${links.length} from your site index</span>${links.length ? '<button class="btn small" type="button" id="copy-links">Copy as table</button>' : ""}</span></div>
+    ${links.length ? `<div class="table-wrap"><table class="mini"><thead><tr><th>Where</th><th>Anchor in context</th><th>Link to</th><th>Why</th></tr></thead><tbody>${links.map(l => {
+      const i = findAnchor(l.context, l.anchor); const ctxt = i < 0 ? esc(l.context.slice(0, 200)) : esc(l.context.slice(Math.max(0, i - 80), i)).replace(/^/, i > 80 ? "…" : "") + `<mark>${esc(l.context.slice(i, i + l.anchor.length))}</mark>` + esc(l.context.slice(i + l.anchor.length, i + l.anchor.length + 80)) + (i + l.anchor.length + 80 < l.context.length ? "…" : "");
+      return `<tr><td class="small"><b>${esc(l.block)}</b><div class="muted">${esc(l.head)}</div></td><td class="sentence">${ctxt}</td><td><span class="pill ${esc(l.type)}">${esc(TYPE_LABEL[l.type] || l.type)}</span><span class="t">${esc(l.title)}</span><span class="u">${linkTo(l.url, l.url)}</span></td><td class="why">${esc(l.reason)}</td></tr>`;
+    }).join("")}</tbody></table></div>` : '<p class="small muted" style="margin:0">No new internal links suggested.</p>'}</div>
+    <div><div class="sub-h">Links to this post <span class="row"><span class="small muted">${R.inboundNote ? esc(R.inboundNote) : `${(R.inbound || []).length} existing pages, checked by Claude`}</span>${(R.inbound || []).length ? '<button class="btn small" type="button" id="copy-inbound">Copy as table</button>' : ""}</span></div>
+    ${(R.inbound || []).length ? `<div class="table-wrap"><table class="mini"><thead><tr><th>Existing page</th><th class="n">Clicks</th><th>Passage and anchor</th><th>Why</th></tr></thead><tbody>${R.inbound.map(l => {
+      const i = l.as, a = l.anchor, t = l.text; const s0 = Math.max(0, i - 200), e0 = Math.min(t.length, i + a.length + 200);
+      const sent = (s0 > 0 ? "…" : "") + esc(t.slice(s0, i)) + `<mark>${esc(t.slice(i, i + a.length))}</mark>` + esc(t.slice(i + a.length, e0)) + (e0 < t.length ? "…" : "");
+      return `<tr><td style="min-width:220px;max-width:300px"><span class="t">${esc(l.title)}</span><span class="u">${linkTo(l.url, l.url)}</span><div class="small muted"><span class="pill ${esc(l.type)}">${esc(TYPE_LABEL[l.type] || l.type)}</span> ${esc(l.year)}</div></td><td class="n">${fmt(l.clicks)}</td><td class="sentence">${l.head ? `<div class="small muted">Under “${esc(l.head)}”</div>` : ""}${sent}${l.edit ? `<div class="small" style="margin-top:6px"><span class="pill claude">Suggested edit</span> ${esc(l.edit)}</div>` : ""}</td><td class="why">${l.conf ? `<span class="pill ${l.conf === "high" ? "good" : l.conf === "medium" ? "warn" : "neutral"}">${esc(l.conf)}</span> ` : ""}${esc(l.reason)}</td></tr>`;
+    }).join("")}</tbody></table></div>` : '<p class="small muted" style="margin:0">No existing pages to link from were found.</p>'}</div>`;
+  }
+  return "";
+}
+function refreshPanel(R) {
+  const F = R.F || {};
+  const sc = F.scope || {};
+  const scls = /light/.test(sc.verdict || "") ? "good" : /rewrite/.test(sc.verdict || "") ? "bad" : "warn";
+  const ul = (arr) => `<ul class="small" style="margin:0;padding-left:18px;display:grid;gap:3px">${arr.join("")}</ul>`;
+  return `<section class="group"><header><div><h2>Refresh plan</h2><p>For an older article: what to cut or correct, what's changed, and net-new information only ${esc(R.brand || "you")} can add.${R.published ? ` Originally published ${esc(R.published)}.` : ""}</p></div></header>
+  <div class="body">
+    ${sc.verdict ? `<div class="card scope"><div class="row"><span class="pill ${scls}">${esc(sc.verdict)}</span></div><p>${esc(sc.why)}</p>${sc.date_advice ? `<p class="small"><b>Dates:</b> ${esc(sc.date_advice)}</p>` : ""}</div>` : ""}
+    ${(F.net_new || []).length ? `<div><div class="sub-h">Net-new information only ${esc(R.brand || "you")} can add <span class="small muted">this is what makes a refresh worth more than a new date</span></div><div class="cards">${F.net_new.map(n => `<div class="card"><div class="row"><span class="pill claude">${esc(n.type)}</span><span class="pill ${n.effort === "low" ? "good" : n.effort === "high" ? "bad" : "warn"}">${esc(n.effort)} effort</span></div><h4>${esc(n.idea)}</h4><p><b>How:</b> ${esc(n.how)}</p><p class="muted"><b>Could show:</b> ${esc(n.finding)}</p><p class="small"><b>Goes in:</b> ${esc(n.where)} · ${esc(n.why_unique)}</p></div>`).join("")}</div></div>` : ""}
+    ${(F.outdated || []).length ? `<div><div class="sub-h">Outdated or wrong now</div><div class="table-wrap"><table class="mini"><thead><tr><th>Passage</th><th>Why</th><th>Update</th></tr></thead><tbody>${F.outdated.map(o => `<tr><td class="sentence"><span class="small muted">${esc(o.block)}</span> “${esc(o.quote)}”</td><td class="why" style="color:inherit">${esc(o.why)}</td><td class="why" style="color:inherit">${esc(o.update)}</td></tr>`).join("")}</tbody></table></div></div>` : ""}
+    ${(F.changed || []).length ? `<div><div class="sub-h">What's changed since it was published <span class="small muted">${R.F && R.F._searches ? "found with web search: open the sources and verify" : "from Claude's knowledge: verify each before publishing"}</span></div><div class="cards">${F.changed.map(c => `<div class="card"><h4>${esc(c.development)}</h4><p>${esc(c.why_it_matters)}</p>${safeUrl(c.source_url) ? `<p class="small"><a href="${esc(c.source_url)}" target="_blank" rel="noopener">Source: ${esc(domainOf(c.source_url))}</a></p>` : ""}<p class="small"><b>Add to:</b> ${esc(c.where)}</p><p class="small muted"><b>Verify:</b> ${esc(c.verify)}</p></div>`).join("")}</div></div>` : ""}
+    ${(F.ranking_gaps || []).length ? `<div><div class="sub-h">Quick ranking wins (Moz positions 11–20)</div>${ul(F.ranking_gaps.map(g => `<li><b>${esc(g.keyword)}</b> (#${fmt(g.position)}): ${esc(g.fix)}</li>`))}</div>` : ""}
+    ${(F.keep || []).length ? `<div><div class="sub-h">Still holds up: keep</div>${ul(F.keep.map(k => `<li>${esc(k)}</li>`))}</div>` : ""}
+  </div></section>`;
+}
+function graphicsPanel(R) {
+  const gr = (R.B && R.B.graphics) || [];
+  return `<section class="group"><header><div><h2>Graphic ideas</h2><p>Passages that would land better as a graphic. Keep the key point in the text too: search engines and AI can't quote text inside an image.</p></div><span class="small muted">${gr.length} idea${gr.length === 1 ? "" : "s"}</span></header>
+  <div class="body">${gr.length ? `<div class="cards">${gr.map((g, i) => `<div class="card"><div class="row"><span class="pill claude">${esc(g.type)}</span><span class="small muted">${esc(g.block)}</span></div><h4>${i + 1}. ${esc(g.title)}</h4>${g.passage ? `<div class="quote">“${esc(g.passage)}”</div>` : ""}<p>${esc(g.why)}</p>${g.keep_in_text ? `<p class="small"><b>Keep in the text:</b> ${esc(g.keep_in_text)}</p>` : ""}</div>`).join("")}</div>` : '<p class="small muted" style="margin:0">No strong graphic opportunities found.</p>'}</div></section>`;
+}
+function groupPanel(g, R, work, opps) {
+  const w = work.filter(x => FACTOR_GROUP[x.factor] === g.id), o = opps.filter(x => FACTOR_GROUP[x.factor] === g.id).sort((a, b) => PRI[a.priority] - PRI[b.priority]);
+  const st = groupStatus(g.id, R, opps, work);
+  return `<section class="group" id="g-${g.id}"><header><div><h2>${esc(g.title)}</h2><p>${esc(g.q)}</p></div><span class="status ${st.cls}">${esc(st.label)}</span></header>
+    <div class="body">
+      ${st.headline ? `<p style="margin:0;font-size:14.5px">${esc(st.headline)}</p>` : ""}
+      <div class="cols">
+        <div class="col"><h3><span class="tick yes">✓</span> What's working</h3>${w.map(workHtml).join("") || '<p class="small muted">Nothing stood out here yet.</p>'}</div>
+        <div class="col"><h3>Opportunities</h3>${o.map(x => oppHtml(x, false)).join("") || '<p class="small muted">No issues found.</p>'}</div>
+      </div>
+      ${groupExtras(g.id, R)}
+    </div></section>`;
+}
+const GROUP_REVIEW = { value: "A", trust: "A", answer: "B", passages: "B", reading: "B", connect: "C" };
+function groupStatus(gid, R, opps, work) {
+  const rv = R[GROUP_REVIEW[gid]];
+  if (!rv || (!rv.summary && !(rv.working || []).length && !(rv.opportunities || []).length && !(rv.links || []).length)) return { cls: "none", label: "Not reviewed", headline: "This part of the review didn't run. Press Run again." };
+  const sm = [R.A, R.B, R.C].map(x => x && x.summary && x.summary[gid]).find(Boolean) || {};
+  const o = opps.filter(x => FACTOR_GROUP[x.factor] === gid), hi = o.filter(x => x.priority === "high").length;
+  let s = String(sm.status || "").toLowerCase();
+  if (!/strong|mixed|needs/.test(s)) s = hi ? "needs work" : o.length > 2 ? "mixed" : "strong";
+  const cls = /needs/.test(s) ? "needs" : /mixed/.test(s) ? "mixed" : "strong";
+  return { cls, label: cls === "needs" ? "Needs work" : cls === "mixed" ? "Mixed" : "Strong", headline: String(sm.headline || "") };
+}
+const clip = (s, n) => { s = String(s || ""); return s.length > n ? s.slice(0, n - 1).replace(/\s+\S*$/, "") + "…" : s; };
+function glanceRows(R, opps, work, hasF) {
+  const rows = [];
+  const s = R.serp;
+  if (s) {
+    const top = s.intent && s.intent.all_intents ? s.intent.all_intents.slice().sort((a, b) => b.score - a.score)[0] : null;
+    rows.push({ go: "serp", st: { cls: "info", label: "Moz data" }, name: "SERP overview", hl: `${top ? `${top.label[0].toUpperCase() + top.label.slice(1)} intent (${Math.round(top.score * 100)}%) · ` : ""}${fmt(s.volume)} searches/mo · ${s.paa.length} People Also Ask questions`, tf: `Top 10 for “${s.query}”${s.features.length ? " · features: " + s.features.slice(0, 4).join(", ") : ""}${R.ranking && R.ranking.length ? ` · page ranks for ${R.ranking.length} keywords` : ""}`, ct: "" });
+  } else rows.push({ go: "serp", st: { cls: "mixed", label: "Unavailable" }, name: "SERP overview", hl: "Moz SERP data wasn't available for this review.", tf: "", ct: "" });
+  if (hasF) { const F = R.F, sc = F.scope || {}; rows.push({ go: "refresh", st: { cls: "refresh", label: sc.verdict ? sc.verdict[0].toUpperCase() + sc.verdict.slice(1) : "Refresh" }, name: "Refresh plan", hl: clip(sc.why, 150), tf: `${(F.net_new || []).length} net-new ideas only ${R.brand || "you"} can add · ${(F.outdated || []).length} outdated passages · ${(F.changed || []).length} industry changes to cover`, ct: "" }); }
+  GROUPS.forEach(g => {
+    const st = groupStatus(g.id, R, opps, work);
+    const o = opps.filter(x => FACTOR_GROUP[x.factor] === g.id).sort((a, b) => PRI[a.priority] - PRI[b.priority]);
+    const w = work.filter(x => FACTOR_GROUP[x.factor] === g.id);
+    let tf = o[0] ? `Top fix: ${clip(o[0].suggestion, 140)}` : "No fixes needed.";
+    let ct = `${w.length} working · ${o.length} to fix`;
+    if (g.id === "connect") ct = `${(R.links || []).length} out · ${(R.inbound || []).length} in`;
+    rows.push({ go: g.id, st, name: g.title, hl: st.headline || (w[0] ? w[0].point : g.q), tf, ct });
+    if (g.id === "reading") { const gr = (R.B && R.B.graphics) || []; rows.push({ go: "graphics", st: { cls: gr.length ? "info" : "strong", label: gr.length ? `${gr.length} idea${gr.length === 1 ? "" : "s"}` : "None" }, name: "Graphic ideas", hl: gr.length ? clip(gr.map(x => x.title).join(" · "), 160) : "No strong graphic opportunities found.", tf: gr.length ? "Passages that would land better as a graphic, with what to keep in the text." : "", ct: "" }); }
+  });
+  return `<div class="glance">${rows.map(r => `<button type="button" class="gr" data-go="${r.go}"><span class="status ${r.st.cls}">${esc(r.st.label)}</span><span class="nm">${esc(r.name)}</span><span><div class="hl">${esc(r.hl)}</div>${r.tf ? `<div class="tf">${esc(r.tf)}</div>` : ""}</span><span style="text-align:right">${r.ct ? `<div class="ct">${esc(r.ct)}</div>` : ""}<div class="go">Open →</div></span></button>`).join("")}</div>`;
+}
+function renderFeedback(R, keepSection) {
+  $("fb-empty").hidden = true; $("fb").hidden = false;
+  const opps = allOpps(R), work = allWorking(R);
+  $("count-fb").textContent = opps.length ? `(${opps.length})` : "";
+  const when = new Date(R.at).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  const u = R.u || {};
+  const hasF = !!(R.F && (R.F.scope || (R.F.net_new || []).length));
+  const cnt = (gid) => { const o = opps.filter(x => FACTOR_GROUP[x.factor] === gid); return { n: o.length, hi: o.filter(x => x.priority === "high").length }; };
+  const nGr = ((R.B && R.B.graphics) || []).length;
+  const secs = [
+    { id: "overview", label: "At a glance" },
+    { id: "serp", label: "SERP overview" },
+    ...(hasF ? [{ id: "refresh", label: "Refresh plan", badge: (R.F.net_new || []).length + (R.F.outdated || []).length, hi: 0 }] : []),
+    ...GROUPS.flatMap(g => { const c = cnt(g.id); const sec = { id: g.id, label: g.title, badge: g.id === "connect" ? (R.links || []).length + (R.inbound || []).length : c.n, hi: c.hi }; return g.id === "reading" ? [sec, { id: "graphics", label: "Graphic ideas", badge: nGr, hi: 0 }] : [sec]; }),
+  ];
+  const order = secs.map(s => s.id);
+  const nextOf = (id) => { const i = order.indexOf(id); return i >= 0 && i < order.length - 1 ? secs[i + 1] : null; };
+  const foot = (id) => { const n = nextOf(id); return n ? `<div class="sec-foot"><button class="btn" type="button" data-go="${n.id}">Next: ${esc(n.label)} →</button></div>` : ""; };
+  $("fb").innerHTML = `
+  <div class="panel pad fb-head">
+    <div class="row between"><h2>${esc(R.title)}</h2><div class="row"><button class="btn" type="button" id="copy-fb">Copy feedback</button><button class="btn claude" type="button" id="rerun-btn"${S.draft ? "" : " disabled"}>Run again</button></div></div>
+    <div class="meta-chips"><span class="pill neutral">Topic: ${esc(u.topic)}</span><span class="pill neutral">Reads as: “${esc(u.main_query)}”</span><span class="pill neutral">${esc(u.content_type)}</span>${u.audience ? `<span class="pill neutral">For: ${esc(u.audience)}</span>` : ""}${R.livePath ? `<span class="pill good">Live: ${esc(R.livePath)}</span>` : ""}${hasF ? `<span class="pill claude">Refresh${R.published ? " · published " + esc(R.published) : ""}</span>` : ""}</div>
+    <p class="small muted" style="margin:0">Reviewed ${esc(when)} · ${work.length} things working · ${opps.length} opportunities (${opps.filter(o => o.priority === "high").length} high) · no score, on purpose${R.errors.length ? ` · <span class="src-warn">some data unavailable: ${esc(R.errors.join(" / "))}</span>` : ""}</p>
+  </div>
+  <div class="secpanel"><div class="hd"><div><h2>Sections</h2><p>Blue chips have high-priority fixes; the number is how many items each holds. Click one to focus on it.</p></div><button class="btn small" type="button" data-sec="all" aria-pressed="false">Show everything</button></div>
+  <nav class="secnav" aria-label="Feedback sections">${secs.map(s => `<button type="button" data-sec="${s.id}" aria-pressed="false" class="${s.hi ? "core" : ""}">${esc(s.label)}${s.badge ? ` <span class="b${s.hi ? " hi" : ""}" title="${s.badge} items${s.hi ? ", " + s.hi + " high priority" : ""}">${s.badge}</span>` : ""}</button>`).join("")}</nav></div>
+  <div data-s="overview" class="stack">${glanceRows(R, opps, work, hasF)}</div>
+  <div data-s="serp" class="stack">${serpPanel(R)}${foot("serp")}</div>
+  ${hasF ? `<div data-s="refresh" class="stack">${refreshPanel(R)}${foot("refresh")}</div>` : ""}
+  ${GROUPS.map(g => `<div data-s="${g.id}" class="stack">${groupPanel(g, R, work, opps)}${foot(g.id)}</div>${g.id === "reading" ? `<div data-s="graphics" class="stack">${graphicsPanel(R)}${foot("graphics")}</div>` : ""}`).join("")}`;
+  const show = (id) => {
+    S.fbSection = id;
+    $("fb").querySelectorAll("[data-sec]").forEach(b => b.setAttribute("aria-pressed", b.dataset.sec === id ? "true" : "false"));
+    $("fb").querySelectorAll("[data-s]").forEach(el => { el.hidden = id === "all" ? el.dataset.s === "overview" : el.dataset.s !== id; });
+    $("fb").querySelectorAll(".sec-foot").forEach(f => f.hidden = id === "all");
+    const nav = $("fb").querySelector(".secpanel"); if (nav) { const top = nav.getBoundingClientRect().top + window.scrollY - 120; if (window.scrollY > top) window.scrollTo({ top: Math.max(0, top) }); }
+  };
+  $("fb").querySelectorAll("[data-sec]").forEach(b => b.onclick = () => show(b.dataset.sec));
+  $("fb").querySelectorAll("[data-go]").forEach(b => b.onclick = () => show(b.dataset.go));
+  show(keepSection && order.includes(keepSection) ? keepSection : "overview");
+  $("copy-fb").onclick = () => copyText(feedbackText(R));
+  $("rerun-btn").onclick = () => { location.hash = "#content"; runReview(); };
+  const cl = $("copy-links"); if (cl) cl.onclick = () => copyText(["Block\tSection\tAnchor\tLink to\tWhy", ...(R.links || []).map(l => [l.block, l.head, l.anchor, full(l.url), l.reason].join("\t"))].join("\n"));
+  const ci = $("copy-inbound"); if (ci) ci.onclick = () => copyText(["Page\tSection\tAnchor\tSuggested edit\tWhy", ...(R.inbound || []).map(l => [full(l.url), l.head, l.anchor, l.edit, l.reason].join("\t"))].join("\n"));
+}
+function feedbackText(R) {
+  const lines = [`Content feedback: ${R.title}`, `Reviewed ${new Date(R.at).toLocaleDateString("en-GB")} · reads as "${(R.u || {}).main_query}"`, ""];
+  const opps = allOpps(R), work = allWorking(R);
+  GROUPS.forEach(g => {
+    const w = work.filter(x => FACTOR_GROUP[x.factor] === g.id), o = opps.filter(x => FACTOR_GROUP[x.factor] === g.id).sort((a, b) => PRI[a.priority] - PRI[b.priority]);
+    if (!w.length && !o.length) return;
+    lines.push(`== ${g.title.toUpperCase()} ==`);
+    w.forEach(x => lines.push(`+ ${factorLabel(x.factor)}: ${x.point}${x.quote ? ` ("${x.quote}")` : ""}`));
+    o.forEach(x => lines.push(`- [${x.priority}] ${factorLabel(x.factor)}${x.block ? " · " + x.block : ""}: ${x.quote ? `"${x.quote}" — ` : ""}${x.issue} FIX: ${x.suggestion}`));
+    lines.push("");
+  });
+  if ((R.links || []).length) { lines.push("== LINKS FROM THIS POST =="); R.links.forEach(l => lines.push(`${l.block}: "${l.anchor}" → ${full(l.url)} (${l.reason})`)); lines.push(""); }
+  if ((R.inbound || []).length) { lines.push("== LINKS TO THIS POST =="); R.inbound.forEach(l => lines.push(`${full(l.url)} · "${l.anchor}"${l.edit ? ` · edit: ${l.edit}` : ""} (${l.reason})`)); lines.push(""); }
+  const ev = (R.A && R.A.evidence) || []; if (ev.length) { lines.push("== EVIDENCE TO ADD =="); ev.forEach(e => lines.push(`${e.block}: "${e.claim}" — needs ${e.need}: ${e.suggestion}${e.source_name ? ` (try ${e.source_name}${e.source_domain ? ", " + e.source_domain : ""})` : ""}`)); lines.push(""); }
+  const gr = (R.B && R.B.graphics) || []; if (gr.length) { lines.push("== GRAPHIC IDEAS =="); gr.forEach(g => lines.push(`${g.block}: ${g.title} (${g.type}) — ${g.why}`)); lines.push(""); }
+  const F = R.F; if (F && (F.scope || (F.net_new || []).length)) {
+    lines.push("== REFRESH PLAN ==");
+    if (F.scope) lines.push(`Scope: ${F.scope.verdict}. ${F.scope.why} ${F.scope.date_advice || ""}`);
+    (F.net_new || []).forEach(n => lines.push(`NET-NEW · ${n.idea} (${n.type}, ${n.effort} effort): ${n.how} Goes in: ${n.where}`));
+    (F.outdated || []).forEach(o => lines.push(`OUTDATED · ${o.block}: "${o.quote}" — ${o.why} Update: ${o.update}`));
+    (F.changed || []).forEach(c => lines.push(`CHANGED · ${c.development} — add to ${c.where} (verify: ${c.verify})`));
+    (F.ranking_gaps || []).forEach(g => lines.push(`RANKING WIN · ${g.keyword} (#${g.position}): ${g.fix}`));
+    lines.push("");
+  }
+  const as = (R.A && R.A.assets) || []; if (as.length) { lines.push("== ASSET IDEAS =="); as.forEach(a => lines.push(`${a.title} (${a.type}, ${a.effort} effort) — ${a.what}`)); }
+  return lines.join("\n");
+}
+
+// ================= history (this browser) =================
+const HKEY = "og:reviews";
+function readHistory() { try { return JSON.parse(localStorage.getItem(HKEY) || "[]"); } catch (e) { return []; } }
+function saveHistory(R) {
+  try { const h = readHistory().filter(x => x.id !== R.id); h.unshift(R); let list = h.slice(0, 6); while (list.length) { try { localStorage.setItem(HKEY, JSON.stringify(list)); break; } catch (e) { list = list.slice(0, -1); } } } catch (e) {}
+  renderHistory();
+}
+function renderHistory() {
+  const h = readHistory();
+  $("last-panel").hidden = !h.length;
+  $("last-list").innerHTML = h.map(r => `<div class="row between"><div><b>${esc(r.title)}</b><div class="small muted">${esc(new Date(r.at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))} · ${esc(r.source || "")}</div></div><button class="btn small" type="button" data-open="${esc(r.id)}">Open feedback</button></div>`).join("");
+  $("last-list").querySelectorAll("[data-open]").forEach(b => b.onclick = () => { const r = readHistory().find(x => x.id === b.dataset.open); if (r) { S.review = r; renderFeedback(r); location.hash = "#feedback"; } });
+}
+
+// ================= init =================
+
+// ================= init =================
+function init() {
+  $("factor-cards").innerHTML = GROUPS.map(g => `<div class="card"><h4>${esc(g.title)}</h4><p class="muted">${esc(g.q)}</p><ul>${Object.entries(g.factors).map(([f, l]) => `<li><b>${esc(l)}</b>: ${esc(FACTOR_HELP[f])}</li>`).join("")}</ul></div>`).join("");
+  document.querySelectorAll("[data-in]").forEach(b => b.onclick = () => setInput(b.dataset.in));
+  $("url-btn").onclick = loadLiveUrl;
+  $("live-url").addEventListener("keydown", e => { if (e.key === "Enter") loadLiveUrl(); });
+  $("paste-btn").onclick = () => { const t = $("paste").value; if (!t.trim()) { toast("Paste some text first."); return; } showDraft(buildDraft(parsePaste(t), "pasted text", { imagesKnown: /!\[|\[(image|img|graphic|screenshot)/i.test(t) })); toast("Text loaded."); };
+  $("file").onchange = (e) => loadFile(e.target.files[0]);
+  const drop = $("drop");
+  ["dragenter", "dragover"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("over"); }));
+  ["dragleave", "drop"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove("over"); }));
+  drop.addEventListener("drop", e => loadFile(e.dataTransfer.files[0]));
+  $("d-start").onchange = () => { if (!S.draft) return; const keep = [$("d-refresh").checked, $("d-published").value]; S.draft.start = Number($("d-start").value); zoneDraft(S.draft); showDraft(S.draft); $("d-refresh").checked = keep[0]; $("d-published").value = keep[1]; };
+  $("d-published").onchange = () => { if (isOld($("d-published").value)) $("d-refresh").checked = true; };
+  $("run-btn").onclick = runReview;
+  bindSettings(); renderSettings();
+  showTab(location.hash.slice(1) || (settingsReady() ? "content" : "settings"));
+  renderHistory();
+  const h = readHistory(); if (h.length) { S.review = h[0]; renderFeedback(h[0]); }
+  refreshSite();
+  api("guidance").then(g => { if (g && g.fetchedAt) $("g-status").textContent = `Google guidance last re-read ${String(g.fetchedAt).slice(0, 10)}${g.changedAt ? `; last changed ${String(g.changedAt).slice(0, 10)}` : ""}.`; }).catch(() => {});
+}
+init();
+})();
