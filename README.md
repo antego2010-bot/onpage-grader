@@ -7,7 +7,7 @@ This is the Vercel version of the Claude artifact. On top of the artifact, it:
 - reads the **full text of the top 10** ranking pages, so information gain is judged against the real articles
 - reads **any live page** (text, headings, links, images and alt text, publish date, schema)
 - uses **Claude web search** to find real sources for unsupported claims, and to find what's changed since an older post was published
-- works for **any site**: crawls the site's sitemap once (cached 30 days) for links both ways and overlap, and uses Moz ranking keywords instead of Search Console
+- works for **any site**: crawls up to 5,000 pages from the sitemap once (cached 30 days) for links both ways and overlap, and uses Moz ranking keywords instead of Search Console
 - re-reads **Google's guidance** weekly and feeds it into the prompts
 - uses **bring-your-own keys**: each user's Moz token and Claude key stay in their browser and are sent only with their own requests. The server never stores them.
 
@@ -29,7 +29,7 @@ Web search must be enabled for the Anthropic organization that owns the key: in 
 
 - Review calls can run up to 300 seconds (`maxDuration`). New Vercel projects use Fluid compute, which allows this on current plans; if your plan has a lower limit, reviews with web search may time out.
 - Vercel Hobby allows one cron run per day, which is all this needs.
-- Crawls are capped at 500 pages per site (2,500 for moz.com, set in `lib/crawl.ts` → `PRESETS`), respect `robots.txt`, and identify as `MozOnPageGrader/1.0`. Starting a crawl requires a valid Moz token.
+- Users choose an index size of 500, 1,000, 2,500 or 5,000 pages (and optionally which sections). Pages the site ranks for (Moz) are crawled first. An index is usable after 300 pages; the rest continues while the page is open and on nightly runs. Crawls respect `robots.txt`, identify as `MozOnPageGrader/1.0`, and require a valid Moz token to start.
 
 ## Local development
 
