@@ -163,6 +163,8 @@ table.mini th, table.mini td { padding: 6px 8px; }
 .seg button[aria-pressed="true"] { background: var(--accent); color: #fff; }
 .kbd { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
 /* ---- content feedback additions ---- */
+.panel.stack, .stack { align-content: start; }
+.field label.inline { text-transform: none; letter-spacing: 0; font-size: 13px; font-weight: 500; color: var(--ink); }
 input[type="password"] { background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 8px 10px; width: 100%; min-width: 0; }
 .check { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; }
 .check input { margin-top: 3px; flex: none; }
@@ -339,11 +341,12 @@ input[type="password"] { background: var(--bg); border: 1px solid var(--line); b
           </div>
           <div class="field">
             <label>Refresh of an older article?</label>
-            <div class="row"><label class="row small" style="gap:6px;font-weight:500"><input type="checkbox" id="d-refresh"> Treat as a refresh</label><input type="date" id="d-published" style="width:auto" aria-label="Originally published"><span class="hint" id="d-refresh-hint">Turns on automatically when the live page shows it's over 6 months old.</span></div>
+            <div class="row"><label class="row inline" style="gap:6px"><input type="checkbox" id="d-refresh"> Treat as a refresh</label><input type="date" id="d-published" style="width:auto" aria-label="Originally published"><span class="hint" id="d-refresh-hint">Turns on automatically when the live page shows it's over 6 months old.</span></div>
           </div>
           <details open><summary>Outline</summary><div class="outline" id="d-outline" style="margin-top:6px"></div></details>
+          <div class="notice" id="d-cost" style="display:grid;gap:4px;align-items:start"></div>
           <div class="row between">
-            <span class="small muted">Takes about 2–4 minutes. Uses your Claude key (about 8 requests) and Moz token (about 10 calls).</span>
+            <span class="small muted">Takes about 2–4 minutes.</span>
             <button class="btn claude" type="button" id="run-btn">Get feedback</button>
           </div>
         </div>
@@ -417,7 +420,9 @@ input[type="password"] { background: var(--bg); border: 1px solid var(--line); b
         <h2>Your site</h2>
         <div class="field"><label for="s-domain">Domain</label><input type="text" id="s-domain" placeholder="moz.com"><span class="hint">Used for links both ways, overlap and what you already rank for.</span></div>
         <div class="field"><label for="s-brand">Brand name (optional)</label><input type="text" id="s-brand" placeholder="Moz"></div>
-        <div class="field"><label>Site index</label><div id="s-site" class="stack" style="gap:6px"></div><div class="row"><button class="btn primary" type="button" id="s-index" hidden>Index my site</button></div><span class="hint">Crawls up to 500 pages from your sitemap (more for moz.com), shared and cached for 30 days. Respects robots.txt.</span></div>
+        <div class="field"><label>Index size</label><div id="s-sizes"></div></div>
+        <div class="field"><label for="s-sections">Sections to index (optional)</label><input type="text" id="s-sections" placeholder="/blog, /guides, /learn"><span class="hint">Leave empty to index the whole site (pages your site ranks for come first, then the most recently updated).</span></div>
+        <div class="field"><label>Site index</label><div id="s-site" class="stack" style="gap:6px"></div><div class="row"><button class="btn primary" type="button" id="s-index" hidden>Index my site</button></div><span class="hint">Crawls your sitemap, respects robots.txt, and is shared and reused for 30 days.</span></div>
       </div>
     </div>
   </section>

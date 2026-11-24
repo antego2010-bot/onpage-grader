@@ -59,7 +59,7 @@ const SKEY = "og:settings";
 function loadSettings() {
   let s = {};
   try { s = JSON.parse(localStorage.getItem(SKEY) || sessionStorage.getItem(SKEY) || "{}"); } catch (e) {}
-  return { moz: "", claude: "", model: "", domain: "", brand: "", web: true, remember: false, ...s };
+  return { moz: "", claude: "", model: "", domain: "", brand: "", web: true, remember: false, size: 500, sections: "", ...s };
 }
 let CFG = loadSettings();
 function saveSettings() {
@@ -96,7 +96,7 @@ window.addEventListener("hashchange", () => showTab(location.hash.slice(1)));
 function settingsReady() { return !!(CFG.moz && CFG.claude && CFG.model && siteDomain()); }
 function renderSettings() {
   $("s-moz").value = CFG.moz; $("s-claude").value = CFG.claude; $("s-domain").value = CFG.domain; $("s-brand").value = CFG.brand;
-  $("s-web").checked = CFG.web !== false; $("s-remember").checked = !!CFG.remember;
+  $("s-web").checked = CFG.web !== false; $("s-remember").checked = !!CFG.remember; $("s-sections").value = CFG.sections || ""; renderSizes();
   const sel = $("s-model");
   if (CFG.model && ![...sel.options].some(o => o.value === CFG.model)) sel.innerHTML = `<option value="${esc(CFG.model)}">${esc(CFG.model)}</option>` + sel.innerHTML;
   sel.value = CFG.model || "";
@@ -128,6 +128,18 @@ async function refreshSite() {
   try { S.site = await api("site?domain=" + encodeURIComponent(d)); } catch (e) { S.site = { error: e.message }; }
   renderSite(); updateStatus();
 }
+const SIZE_INFO = {
+  500: { time: "2–4 min", usable: "about 1 min" },
+  1000: { time: "5–8 min", usable: "about 1 min" },
+  2500: { time: "12–20 min", usable: "about 1 min" },
+  5000: { time: "25–40 min", usable: "about 1 min" },
+};
+function renderSizes() {
+  const cur = Number(CFG.size) || 500;
+  $("s-sizes").innerHTML = `<table class="mini"><thead><tr><th></th><th>Pages</th><th>Time to finish</th><th>Moz API</th><th>Claude API</th></tr></thead><tbody>${[500, 1000, 2500, 5000].map(n => `<tr><td><input type="radio" name="s-size" value="${n}" ${n === cur ? "checked" : ""} aria-label="${n} pages"></td><td><b>${fmt(n)}</b></td><td>${SIZE_INFO[n].time}</td><td>about 200 rows</td><td>none</td></tr>`).join("")}</tbody></table>
+  <p class="hint" style="margin:6px 0 0">Every size costs the same in API usage: the crawl itself reads your public pages and uses no Moz or Claude calls. The only Moz cost is one look-up of the keywords your site ranks for (about 200 rows), shared by everyone and reused for 30 days. Bigger sizes just take longer. Reviews can start once ${fmt(300)} pages are in (${SIZE_INFO[500].usable}); the rest keeps indexing while this page is open, and the nightly run finishes anything left. A bigger index doesn't make reviews cost more either.</p>`;
+  document.querySelectorAll('input[name="s-size"]').forEach(r => r.onchange = () => { CFG.size = Number(r.value); saveSettings(); renderSite(); });
+}
 function renderSite() {
   const el = $("s-site"), s = S.site;
   if (!siteDomain()) { el.innerHTML = '<span class="muted small">Enter your domain above.</span>'; $("s-index").hidden = true; return; }
@@ -135,42 +147,60 @@ function renderSite() {
   if (!s) { el.innerHTML = '<span class="muted small">Checking…</span>'; return; }
   if (s.error) { el.innerHTML = `<span class="src-bad small">${esc(s.error)}</span>`; return; }
   const parts = [];
-  if (s.ready) parts.push(`<span class="pill ${s.fresh ? "good" : "warn"}">${fmt(s.pages)} pages indexed</span> <span class="small muted">crawled ${esc(String(s.crawledAt || "").slice(0, 10))}${s.fresh ? "" : " · over 30 days old, re-index"}</span>`);
-  else parts.push('<span class="pill warn">Not indexed yet</span> <span class="small muted">Linking suggestions and overlap need your site indexed once (about 1–5 minutes, refreshed every 30 days).</span>');
-  if (s.crawling) parts.push(`<span class="progress"><span class="spinner"></span>Indexing ${fmt(s.crawling.done)} of ${fmt(s.crawling.total)} URLs…</span>`);
+  if (s.ready) parts.push(`<span class="pill ${s.fresh ? "good" : "warn"}">${fmt(s.pages)} pages indexed${s.partial ? " so far" : ""}</span> <span class="small muted">${s.partial ? "usable for reviews now, still indexing" : `crawled ${esc(String(s.crawledAt || "").slice(0, 10))}`}${s.cap ? ` · size ${fmt(s.cap)}` : ""}${(s.sections || []).length ? ` · sections ${esc(s.sections.join(", "))}` : ""}${s.fresh || s.partial ? "" : " · over 30 days old, re-index"}</span>`);
+  else parts.push('<span class="pill warn">Not indexed yet</span> <span class="small muted">Linking suggestions and overlap need your site indexed once (reused by everyone for 30 days).</span>');
+  if (s.crawling) parts.push(`<span class="progress"><span class="spinner"></span>${S.indexing ? "Indexing" : "Indexing paused (continues while this page is open, or tonight)"}: ${fmt(s.crawling.done)} of ${fmt(s.crawling.total)} URLs checked, ${fmt(s.crawling.pages)} pages kept</span>`);
   if (s.failed) parts.push(`<span class="src-bad small">${esc(s.failed)}</span>`);
   el.innerHTML = parts.join("<br>");
-  $("s-index").textContent = s.ready ? "Re-index now" : "Index my site";
+  const wantSize = Number(CFG.size) || 500, curSize = s.cap || 0;
+  $("s-index").textContent = s.crawling && !S.indexing ? "Continue indexing" : s.ready && curSize === wantSize ? "Re-index now" : s.ready ? `Re-index at ${fmt(wantSize)} pages` : `Index my site (${fmt(wantSize)} pages)`;
   $("s-index").disabled = !!S.indexing;
 }
-async function indexSite(onProgress) {
-  const d = siteDomain(); if (!d) throw new ApiError("Enter your site's domain in Settings.", "no_domain");
-  if (S.indexing) return S.indexing;
-  S.indexing = (async () => {
-    try {
-      for (let i = 0; i < 200; i++) {
-        const s = await api("site", { domain: d });
-        S.site = s; renderSite(); updateStatus();
-        if (onProgress) onProgress(s);
-        if (s.failed && !s.ready) throw new ApiError(s.failed, "crawl_failed");
-        if (s.ready && !s.crawling) return s;
-      }
-      throw new ApiError("Indexing is taking unusually long. Try again later.", "crawl_slow");
-    } finally { S.indexing = null; renderSite(); }
-  })();
-  return S.indexing;
+/** Crawls in steps. Resolves as soon as the index is usable (opts.untilUsable) or complete; keeps going in the background meanwhile. */
+function indexSite(onProgress, opts = {}) {
+  const d = siteDomain(); if (!d) return Promise.reject(new ApiError("Enter your site's domain in Settings.", "no_domain"));
+  const waitFor = (cond) => new Promise((resolve, reject) => {
+    const check = () => { const s = S.site; if (s && cond(s)) return resolve(s); if (S.indexError) return reject(S.indexError); if (!S.indexing) return s && s.ready ? resolve(s) : reject(new ApiError("Indexing stopped.", "crawl_stopped")); setTimeout(check, 800); };
+    check();
+  });
+  if (!S.indexing) {
+    S.indexError = null;
+    let first = !!opts.restart;
+    S.indexing = (async () => {
+      try {
+        for (let i = 0; i < 400; i++) {
+          const s = await api("site", { domain: d, cap: Number(CFG.size) || 500, sections: CFG.sections || "", restart: first });
+          first = false;
+          S.site = s; renderSite(); updateStatus();
+          if (onProgress) onProgress(s);
+          if (s.failed && !s.ready) throw new ApiError(s.failed, "crawl_failed");
+          if (s.ready && !s.crawling) return s;
+        }
+      } catch (e) { S.indexError = e; throw e; }
+      finally { S.indexing = null; renderSite(); }
+    })();
+    S.indexing.catch(() => {});
+  }
+  return opts.untilUsable ? waitFor(s => s.ready) : waitFor(s => s.ready && !s.crawling);
 }
+function confirmBox() { return true; }
 function bindSettings() {
   const upd = () => {
     const domainChanged = siteDomain() !== $("s-domain").value.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/\/.*$/, "");
     CFG.moz = $("s-moz").value.trim(); CFG.claude = $("s-claude").value.trim(); CFG.domain = $("s-domain").value.trim(); CFG.brand = $("s-brand").value.trim();
-    CFG.model = $("s-model").value; CFG.web = $("s-web").checked; CFG.remember = $("s-remember").checked;
+    CFG.model = $("s-model").value; CFG.web = $("s-web").checked; CFG.remember = $("s-remember").checked; CFG.sections = $("s-sections").value.trim();
     saveSettings(); updateStatus(); if (domainChanged) { S.site = null; refreshSite(); }
   };
-  ["s-moz", "s-claude", "s-domain", "s-brand"].forEach(id => $(id).addEventListener("change", upd));
+  ["s-moz", "s-claude", "s-domain", "s-brand", "s-sections"].forEach(id => $(id).addEventListener("change", upd));
   ["s-model", "s-web", "s-remember"].forEach(id => $(id).addEventListener("change", upd));
   $("s-models").onclick = () => { upd(); loadModels(); };
-  $("s-index").onclick = async () => { upd(); try { await indexSite(); toast("Site indexed."); } catch (e) { $("s-msg").textContent = e.message; } };
+  $("s-index").onclick = async () => {
+    upd();
+    const s = S.site || {};
+    const restart = !(s.crawling && !S.indexing) && (!!s.ready || !!s.crawling);
+    if (restart && s.ready && !confirmBox()) return;
+    try { await indexSite(null, { restart }); toast("Site indexed."); } catch (e) { $("s-msg").textContent = e.message; }
+  };
   $("s-forget").onclick = () => { try { localStorage.removeItem(SKEY); sessionStorage.removeItem(SKEY); } catch (e) {} CFG = loadSettings(); renderSettings(); toast("Keys removed from this browser."); };
 }
 
@@ -375,11 +405,12 @@ function showDraft(d) {
   $("d-published").value = /^\d{4}-\d{2}-\d{2}/.test(d.published || "") ? d.published.slice(0, 10) : "";
   const old = isOld(d.published);
   $("d-refresh").checked = old;
-  $("d-refresh-hint").textContent = d.published ? `Published ${d.published.slice(0, 10)}${old ? ": over 6 months old, so refresh feedback is on." : "."}` : "Tick this for an older article, or it turns on automatically when the website library shows it's over 6 months old.";
+  $("d-refresh-hint").textContent = d.published ? `Published ${d.published.slice(0, 10)}${old ? ": over 6 months old, so refresh feedback is on." : "."}` : "Tick this for an older article, or it turns on automatically when the live page shows it's over 6 months old.";
   const starts = d.blocks.map((b, i) => [b, i]).filter(([b]) => /^h[12]$/.test(b.k));
   $("d-start").innerHTML = starts.map(([b, i]) => `<option value="${i}" ${i === d.start ? "selected" : ""}>${b.k.toUpperCase()} · ${esc(b.text.slice(0, 90))}</option>`).join("");
   $("d-start-wrap").hidden = starts.length < 2;
   $("d-brief").textContent = d.start > 0 ? `${d.start} blocks above the article (brief or outline) are ignored.` : "";
+  setTimeout(() => { try { renderCost(); } catch (e) {} }, 0);
   $("d-outline").innerHTML = d.art.filter(b => /^h[234]$/.test(b.k)).map(b => `<div class="${b.k === "h2" ? "h2" : "h3"}">${esc(b.text)}</div>`).join("") || '<div class="muted small">No headings found.</div>';
 }
 async function loadFile(file) {
@@ -436,7 +467,7 @@ function compactSerp(r) {
   return { query: (r.serp_query || {}).keyword || "", collected: (s.metadata || {}).collected_at || "", volume: m.volume ?? null, difficulty: m.difficulty ?? null, intent: m.intent || null, organic: organic.filter(o => o.pos != null).slice(0, 10), paa: [...new Set(paa)], features: [...features].filter(Boolean), related: related.filter(Boolean).slice(0, 10) };
 }
 async function getSuggestions(q) {
-  const r = await moz("data.keyword.suggestion.list", { serp_query: SQ(q), page: { limit: 50 } });
+  const r = await moz("data.keyword.suggestion.list", { serp_query: SQ(q), page: { limit: 30 } });
   return ((r && r.suggestions) || []).map(x => x.keyword).filter(k => k && k.toLowerCase() !== q.toLowerCase());
 }
 async function getVolume(q) {
@@ -507,6 +538,32 @@ async function checkInbound(cands, title, url, summary) {
   }));
   const C = { high: 0, medium: 1, low: 2 };
   return out.sort((a, b) => (C[a.conf] ?? 3) - (C[b.conf] ?? 3));
+}
+
+// ================= per-review cost estimate =================
+function estimateCost(d) {
+  const live = !!(($("d-url").value || "").trim() || d.livePath);
+  const refresh = $("d-refresh").checked;
+  const web = CFG.web !== false;
+  const mozRows = { "SERP, intent and People Also Ask": 15, "Follow-up question suggestions": 30, "Search volume for 4 follow-up searches": 16, "Domain Authority and Spam Score for suggested sources": 10 };
+  if (live) mozRows["What the page ranks for"] = 50;
+  const rows = Object.values(mozRows).reduce((a, b) => a + b, 0);
+  const draftTok = Math.round(draftForClaude(d).length / 4);
+  const compTok = 18000, guideTok = 3500, libTok = 5000, inboundTok = 3 * 4500;
+  const calls = [["understand", 1500, 400], ["value", draftTok + compTok + guideTok + 2500, 3500], ["trust", draftTok + guideTok + 2500, 4000], ["intent_structure", draftTok + 2500 + guideTok + 2500, 5000], ["links", draftTok + libTok + 1500, 2500]];
+  if (refresh) calls.push(["refresh", draftTok + guideTok + 3000, 4000]);
+  const inTok = calls.reduce((a, c) => a + c[1], 0) + inboundTok, outTok = calls.reduce((a, c) => a + c[2], 0) + 3 * 1200;
+  const requests = calls.length + 3, searches = web ? 5 + (refresh ? 5 : 0) : 0;
+  return { rows, mozRows, requests, searches, inTok, outTok };
+}
+function renderCost() {
+  if (!S.draft) return;
+  const c = estimateCost(S.draft);
+  const k = (n) => (Math.round(n / 1000 / 5) * 5 || 1) + "k";
+  $("d-cost").innerHTML = `<b>Estimated cost of one review</b>
+  <div class="small">Moz API: about <b>${fmt(c.rows)} rows</b> (${Object.entries(c.mozRows).map(([l, n]) => `${esc(l)} ${n}`).join(" · ")}). Cached Moz data on a topic someone already reviewed costs less.</div>
+  <div class="small">Claude API: <b>${c.requests} requests</b>, about <b>${k(c.inTok)} input</b> and <b>${k(c.outTok)} output tokens</b>${c.searches ? `, plus up to <b>${c.searches} web searches</b>` : ""}. The price depends on your model (${esc(CFG.model || "not chosen")}): see <a href="https://www.anthropic.com/pricing#api" target="_blank" rel="noopener">Anthropic's API pricing</a>.</div>
+  <div class="small muted">Site indexing isn't included: it's shared and reused for 30 days.</div>`;
 }
 
 // ================= pipeline =================
@@ -581,15 +638,15 @@ async function runReview() {
     const pSite = (async () => {
       let st = S.site;
       try { st = await api("site?domain=" + encodeURIComponent(siteDomain())); S.site = st; } catch (e) {}
-      if (!st || !st.ready || st.crawling) {
-        step("site", "run", st && st.ready ? "refreshing the index" : "indexing your site for the first time (1–5 minutes, then cached 30 days)");
-        await indexSite(s => { if (s.crawling) step("site", "run", `indexing ${fmt(s.crawling.done)}/${fmt(s.crawling.total)} URLs`); });
-      }
+      if (!st || !st.ready) {
+        step("site", "run", `indexing your site for the first time (${fmt(Number(CFG.size) || 500)} pages; reviews start after the first ${fmt(300)})`);
+        await indexSite(s => { if (s.crawling) step("site", "run", `indexing: ${fmt(s.crawling.pages)} pages so far`); }, { untilUsable: true });
+      } else if (st.crawling && !S.indexing) { indexSite(null, {}).catch(() => {}); }
       const sd = await api("site/data", { domain: siteDomain(), heads, text: bodyText, query: `${R.u.topic} ${R.u.main_query}`, queries: [R.u.main_query, ...R.u.fanout], selfPath: d.livePath || "", internal: d.internal });
       if (!sd.ready) throw new ApiError("The site index isn't ready yet.", "not_ready");
       R.lib = sd.library; R.siteMatches = sd.matches; R.siteKeywords = (sd.siteKeywords || []).map(k => ({ keyword: k.keyword, volume: k.volume, url: k.url, pos: k.pos }));
       if (sd.self) { R.siteRow = { published: sd.self.d }; if (!published && sd.self.d) published = sd.self.d; }
-      step("site", "ok", `${fmt(sd.pages)} pages · ${R.siteMatches.length} related · ${R.siteKeywords.length} ranking keywords on this topic${sd.kwError ? " (Moz keywords unavailable)" : ""}`);
+      step("site", "ok", `${fmt(sd.pages)} pages${S.site && S.site.partial ? " (still indexing)" : ""} · ${R.siteMatches.length} related · ${R.siteKeywords.length} ranking keywords on this topic${sd.kwError ? " (Moz keywords unavailable)" : ""}`);
       return sd;
     })().catch(e => { R.lib = []; R.siteMatches = []; R.siteKeywords = []; fail("site", e); return null; });
 
@@ -607,7 +664,21 @@ async function runReview() {
     const base = { u: R.u, serp: R.serp, draftText, competitors: R.competitors || [], stats: d.stats };
 
     step("a", "run"); step("b", "run");
-    const pA = task("value_trust", { ...base, siteMatches: R.siteMatches || [] }).then(x => { R.A = x; step("a", "ok", x._searches ? `${x._searches} web searches` : ""); }).catch(e => fail("a", e));
+    // Unique value and Evidence & trust run as two smaller requests in parallel, then merge into one result.
+    const pA = Promise.allSettled([task("value", { ...base, siteMatches: R.siteMatches || [] }), task("trust", { ...base })]).then(([v, t]) => {
+      const V = v.status === "fulfilled" ? v.value : null, T = t.status === "fulfilled" ? t.value : null;
+      if (!V && !T) throw v.reason || t.reason;
+      R.A = {
+        summary: { ...((V && V.summary) || {}), ...((T && T.summary) || {}) },
+        working: [...((V && V.working) || []), ...((T && T.working) || [])],
+        opportunities: [...((V && V.opportunities) || []), ...((T && T.opportunities) || [])],
+        unique_points: (V && V.unique_points) || [], commodity_points: (V && V.commodity_points) || [], missing_points: (V && V.missing_points) || [],
+        assets: (V && V.assets) || [], evidence: (T && T.evidence) || [],
+        _sources: (T && T._sources) || [], _searches: (T && T._searches) || 0,
+      };
+      if (!V) R.errors.push("Unique value: " + errCopy(v.reason)); if (!T) R.errors.push("Evidence and trust: " + errCopy(t.reason));
+      step("a", V && T ? "ok" : "err", [V ? "" : "unique value failed", T ? (T._searches ? `${T._searches} web searches` : "") : "evidence and trust failed"].filter(Boolean).join(" · "));
+    }).catch(e => fail("a", e));
     const pB = task("intent_structure", { ...base, followupCandidates: fc.slice(0, 40) }).then(x => { R.B = x; step("b", "ok"); }).catch(e => fail("b", e));
     const pF = R.refresh ? (step("f", "run"), task("refresh", { ...base, published, ranking: R.ranking || [] }).then(x => { R.F = x; step("f", "ok", `${(x.net_new || []).length} net-new ideas · ${(x.outdated || []).length} outdated passages${x._searches ? ` · ${x._searches} web searches` : ""}`); }).catch(e => fail("f", e))) : (step("f", "skip", published ? `published ${published}, under 6 months old` : "not marked as a refresh"), Promise.resolve());
     const pLinks = pSite.then(async sd => {
@@ -915,6 +986,7 @@ function init() {
   $("d-start").onchange = () => { if (!S.draft) return; const keep = [$("d-refresh").checked, $("d-published").value]; S.draft.start = Number($("d-start").value); zoneDraft(S.draft); showDraft(S.draft); $("d-refresh").checked = keep[0]; $("d-published").value = keep[1]; };
   $("d-published").onchange = () => { if (isOld($("d-published").value)) $("d-refresh").checked = true; };
   $("run-btn").onclick = runReview;
+  ["d-url", "d-refresh"].forEach(id => $(id).addEventListener("change", () => renderCost()));
   bindSettings(); renderSettings();
   showTab(location.hash.slice(1) || (settingsReady() ? "content" : "settings"));
   renderHistory();
