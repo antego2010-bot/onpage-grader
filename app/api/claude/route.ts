@@ -17,9 +17,9 @@ export async function POST(req: Request) {
     const key = req.headers.get("x-claude-key") || "";
     if (!key) return json({ error: { message: "Add your Claude API key in Settings.", code: "no_key" } }, 401);
     if (!model) return json({ error: { message: "Choose a Claude model in Settings.", code: "no_model" } }, 400);
-    const web = webSearch && t.web ? (task === "refresh" ? 5 : 6) : 0;
+    const web = webSearch && t.web ? 5 : 0;
     const full = { ...ctx, webSearch: web };
-    if (["value_trust", "intent_structure", "refresh"].includes(task)) {
+    if (["value", "trust", "intent_structure", "refresh"].includes(task)) {
       const g = await getGuidance().catch(() => null);
       if (g) (full as Record<string, unknown>).guidance = { fetchedAt: g.fetchedAt.slice(0, 10), text: g.text.slice(0, 14000) };
     }
