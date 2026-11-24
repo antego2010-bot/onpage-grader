@@ -1,4 +1,5 @@
-import { crawlStep, getCrawl, getIndex, siteSummary, isFresh } from "@/lib/crawl";
+import { crawlStep, getCrawl, getIndex, siteSummary, isFresh, capFor, parseSections } from "@/lib/crawl";
+import { siteKeywords } from "@/lib/sitedata";
 import { normDomain } from "@/lib/http";
 import { mozRpc } from "@/lib/moz";
 import { json, fail, body, isMock } from "@/lib/api";
@@ -19,7 +20,7 @@ export async function GET(req: Request) {
 const verified = new Map<string, number>();
 export async function POST(req: Request) {
   try {
-    const { domain: raw } = await body<{ domain: string }>(req);
+    const { domain: raw, cap, sections, restart } = await body<{ domain: string; cap?: number; sections?: string | string[]; restart?: boolean }>(req);
     const domain = normDomain(raw);
     if (!domain) return json({ error: { message: "Enter your site's domain in Settings.", code: "no_domain" } }, 400);
     const token = req.headers.get("x-moz-token") || "";
@@ -30,8 +31,16 @@ export async function POST(req: Request) {
     }
     const index = await getIndex(domain);
     const crawl = await getCrawl(domain);
-    if (isFresh(index) && !(crawl && crawl.status === "crawling")) return json({ domain, ...siteSummary(index, crawl) });
-    await crawlStep(domain, 40_000);
+    const inProgress = !!crawl && crawl.status === "crawling";
+    if (!restart && isFresh(index) && !inProgress) return json({ domain, ...siteSummary(index, crawl) });
+    let start: { cap?: number; sections?: string[]; priority?: string[] } | undefined;
+    if (restart || !inProgress) {
+      // New crawl: pages the site ranks for (Moz, cached 30 days) are crawled first.
+      let priority: string[] = [];
+      try { priority = [...new Set((await siteKeywords(domain, token, isMock())).map(k => k.url))]; } catch { /* rank data is optional */ }
+      start = { cap: capFor(domain, cap ?? index?.cap), sections: sections !== undefined ? parseSections(sections) : (index?.sections || []), priority };
+    }
+    await crawlStep(domain, 40_000, start);
     const [i2, c2] = await Promise.all([getIndex(domain), getCrawl(domain)]);
     return json({ domain, ...siteSummary(i2, c2) });
   } catch (e) { return fail(e); }
