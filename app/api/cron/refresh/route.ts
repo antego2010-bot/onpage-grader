@@ -2,6 +2,7 @@ import { crawlStep, getCrawl, getIndex, isFresh } from "@/lib/crawl";
 import { refreshGuidance, getGuidance } from "@/lib/guidance";
 import { normDomain } from "@/lib/http";
 import { json, fail } from "@/lib/api";
+import { list } from "@vercel/blob";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -17,11 +18,20 @@ export async function GET(req: Request) {
     const t0 = Date.now(); const log: string[] = [];
     const g = await getGuidance();
     if (!g || (Date.now() - Date.parse(g.fetchedAt)) / 864e5 > 7) { const n = await refreshGuidance(); log.push(`guidance ${n ? n.fetchedAt + (n.changedAt === n.fetchedAt ? " (changed)" : "") : "failed"}`); }
-    const domains = [...new Set(["moz.com", ...(process.env.PRECRAWL_DOMAINS || "").split(",").map(normDomain).filter(Boolean)])];
+    // Pre-crawled sites, plus any site whose crawl is still in progress (big indexes finish over nightly runs).
+    const inProgress: string[] = [];
+    if (process.env.BLOB_READ_WRITE_TOKEN) {
+      try {
+        let cursor: string | undefined;
+        do { const r = await list({ prefix: "sites/", cursor, limit: 1000 }); r.blobs.filter(b => b.pathname.endsWith("/crawl.json")).forEach(b => inProgress.push(b.pathname.split("/")[1])); cursor = r.hasMore ? r.cursor : undefined; } while (cursor);
+      } catch { /* listing is best-effort */ }
+    }
+    const domains = [...new Set(["moz.com", ...(process.env.PRECRAWL_DOMAINS || "").split(",").map(normDomain).filter(Boolean), ...inProgress])];
     for (const d of domains) {
       if (Date.now() - t0 > 240_000) break;
       const [index, crawl] = await Promise.all([getIndex(d), getCrawl(d)]);
       if (isFresh(index) && !(crawl && crawl.status === "crawling")) { log.push(`${d}: fresh`); continue; }
+      if (d !== "moz.com" && !(crawl && crawl.status === "crawling") && !(process.env.PRECRAWL_DOMAINS || "").includes(d)) continue; // other sites re-crawl when someone uses them
       const s = await crawlStep(d, Math.max(10_000, 240_000 - (Date.now() - t0)));
       log.push(`${d}: ${s.status} ${s.next}/${s.urls.length}`);
     }
