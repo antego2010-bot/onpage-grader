@@ -11,7 +11,7 @@ const GROUPS = [
   { id: "trust", title: "Evidence and trust", q: "Can a reader (and an AI system) trust and verify it?", factors: { evidence: "Evidence for claims", specificity: "Specific, direct claims", freshness: "Accuracy and freshness", tone: "Helpful, not promotional", author: "Author experience in the text" } },
   { id: "answer", title: "Satisfying search intent", q: "Does it give searchers what they came for, fast?", factors: { front_load: "Answer up front", followups: "Follow-up questions", intent_format: "Format matches intent", done_test: "The 'done' test" } },
   { id: "passages", title: "Passages AI can quote", q: "Could each section be lifted into an answer on its own?", factors: { self_contained: "Self-contained sections", headings: "Descriptive headings", naming: "Consistent naming" } },
-  { id: "reading", title: "Reading experience", q: "Is it easy to scan, with images where they help?", factors: { visuals: "Images and alt text", scannability: "Scannability" } },
+  { id: "reading", title: "Reading experience", q: "If someone landed on this cold, how easy would it be to read?", factors: { ease: "Ease of reading", visuals: "Images and alt text", scannability: "Scannability" } },
   { id: "connect", title: "Linking suggestions", q: "Links from this post, links to it from existing pages on your site, and overlap with what you already have.", factors: { internal_links: "Internal links", overlap: "Overlap with existing pages" } },
 ];
 const FACTOR_GROUP = {}; GROUPS.forEach(g => Object.keys(g.factors).forEach(f => FACTOR_GROUP[f] = g.id));
@@ -31,6 +31,7 @@ const FACTOR_HELP = {
   self_contained: "Each section makes sense when quoted alone: no 'as mentioned above'.",
   headings: "Headings say what the section answers.",
   naming: "Tools, people and concepts named the same way throughout; terms defined on first use.",
+  ease: "Flesch-Kincaid grade and reading ease, sentence length, and sections that read much harder than the rest. Sentences that make a reader pause, with rewrites, are listed below.",
   visuals: "Image coverage, alt text and long text-only stretches. Specific graphic ideas get their own section.",
   scannability: "Paragraph length, lists, tables; important text not hidden.",
   internal_links: "Both ways: links this post should add, and existing pages on your site that should link to it (from your site index).",
@@ -367,8 +368,56 @@ function draftStats(d) {
     wordsPerImage: d.imagesKnown && imgs.length ? Math.round(d.words / imgs.length) : null,
     internal: d.internal.length, external: d.external.length, introWords,
     questionH2: h2s.filter(b => /\?\s*$/.test(b.text) || /^(what|why|how|when|which|who|where|can|do|does|is|are|should)\b/i.test(b.text)).length,
+    read: readability(art),
   };
 }
+// ---- readability (Flesch-Kincaid), computed from body paragraphs and list items ----
+function syllables(w) {
+  w = String(w).toLowerCase().replace(/[^a-z]/g, "");
+  if (!w) return 1;
+  if (w.length <= 3) return 1;
+  w = w.replace(/(?:[^laeiouy]es|[^laeiouy]ed|[^laeiouy]e)$/, m => m[0]).replace(/^y/, "");
+  const m = w.match(/[aeiouy]{1,2}/g);
+  return Math.max(1, m ? m.length : 1);
+}
+const wordList = (s) => String(s).match(/[A-Za-z0-9][A-Za-z0-9'’-]*/g) || [];
+function sentencesOf(text) {
+  const t = String(text).replace(/https?:\/\/\S+/g, "link").replace(/\b(e\.g|i\.e|etc|vs|Mr|Mrs|Ms|Dr|St|U\.S|U\.K|approx|incl)\./gi, m => m.replace(/\./g, ""));
+  return t.split(/(?<=[.!?…])["'”’)]*\s+(?=["'“‘(]?[A-Z0-9])/).map(s => s.trim()).filter(s => wordList(s).length);
+}
+const PASSIVE_RE = /\b(am|is|are|was|were|be|been|being)\s+(\w+ly\s+)?(\w+ed|known|written|given|shown|seen|done|made|taken|built|found|chosen|driven|drawn|held|kept|left|lost|paid|sent|told|understood|bought|brought|caught|thought|taught|run|read|set|put|hidden|forgotten|begun|broken|spoken)\b/i;
+function readability(art) {
+  const body = art.filter(b => b.k === "p" || b.k === "li");
+  let S = 0, W = 0, Y = 0, complex = 0, passive = 0;
+  const sents = [], secs = new Map();
+  body.forEach(b => {
+    sentencesOf(b.text).forEach(s => {
+      const ws = wordList(s); if (!ws.length) return;
+      const sy = ws.map(syllables);
+      const y = sy.reduce((a, n) => a + n, 0);
+      S++; W += ws.length; Y += y; complex += sy.filter(n => n >= 3).length;
+      if (PASSIVE_RE.test(s)) passive++;
+      sents.push({ block: b.id, head: b.head || "", text: s, words: ws.length });
+      const k = b.head || "Introduction";
+      const o = secs.get(k) || { head: k, block: b.id, S: 0, W: 0, Y: 0 }; o.S++; o.W += ws.length; o.Y += y; secs.set(k, o);
+    });
+  });
+  if (!S || W < 30) return null;
+  const fk = (w, s, y) => 0.39 * w / s + 11.8 * y / w - 15.59;
+  const fre = (w, s, y) => 206.835 - 1.015 * w / s - 84.6 * y / w;
+  const r1 = n => Math.round(n * 10) / 10;
+  const long = sents.filter(s => s.words > 25).sort((a, b) => b.words - a.words);
+  const sections = [...secs.values()].filter(o => o.W >= 60).map(o => ({ head: o.head, block: o.block, words: o.W, grade: r1(Math.max(0, fk(o.W, o.S, o.Y))), ease: Math.round(Math.min(100, Math.max(0, fre(o.W, o.S, o.Y)))), avgSentence: Math.round(o.W / o.S) })).sort((a, b) => b.grade - a.grade);
+  return {
+    grade: r1(Math.max(0, fk(W, S, Y))), ease: Math.round(Math.min(100, Math.max(0, fre(W, S, Y)))),
+    sentences: S, words: W, avgSentence: r1(W / S),
+    longSentences: long.length, veryLong: sents.filter(s => s.words > 35).length,
+    longest: long.slice(0, 12).map(s => ({ block: s.block, head: s.head, words: s.words, text: s.text.length > 600 ? s.text.slice(0, 600) + "…" : s.text })),
+    complexPct: Math.round(complex / W * 100), passive, passivePct: Math.round(passive / S * 100), sections,
+  };
+}
+const easeLabel = (e) => e == null ? "" : e >= 80 ? "Very easy" : e >= 70 ? "Easy" : e >= 60 ? "Plain English" : e >= 50 ? "Fairly hard" : e >= 30 ? "Hard" : "Very hard";
+const gradeLabel = (g) => g == null ? "" : g <= 6 ? "very easy" : g <= 8 ? "easy" : g <= 10 ? "standard" : g <= 12 ? "fairly hard" : g <= 15 ? "hard" : "very hard";
 // draft as numbered lines for Claude, with links inline as markdown
 function blockWithLinks(b) {
   let t = b.text;
@@ -506,6 +555,22 @@ function findAnchor(text, anchor) {
   let i = text.indexOf(a); if (i >= 0) return i;
   return text.toLowerCase().indexOf(a.toLowerCase());
 }
+// Reading experience: keep pauses only when the quoted sentence really is in the draft.
+function verifyReading(x, d) {
+  x = x || {};
+  const byId = new Map(d.blocks.map(b => [b.id, b]));
+  const norm = (s) => normQ(String(s || "")).replace(/\s+/g, " ").trim().toLowerCase();
+  const inB = (b, q) => b && (norm(b.text).includes(q) || norm(b.text).includes(q.split(" ").slice(0, 8).join(" ")));
+  const locate = (blk, quote) => {
+    const q = norm(quote).replace(/^["“]|["”]$/g, ""); if (q.length < 4) return null;
+    const b = byId.get(String(blk || "").trim()); if (inB(b, q)) return b;
+    return d.art.find(a => !/^h/.test(a.k) && inB(a, q)) || null;
+  };
+  const pauses = (x.pauses || []).map(p => { const b = locate(p.block, p.quote); return b && p.rewrite ? { block: b.id, head: b.head || "", quote: String(p.quote).trim(), type: String(p.type || ""), why: String(p.why || ""), rewrite: String(p.rewrite) } : null; }).filter(Boolean).slice(0, 15);
+  const show_me = (x.show_me || []).filter(s => s && s.what).map(s => { const b = locate(s.block, s.quote); const b2 = b || byId.get(String(s.block || "").trim()); return { block: b2 ? b2.id : "", head: b2 ? b2.head || "" : "", quote: b ? String(s.quote).trim() : "", need: String(s.need || "example").toLowerCase(), what: String(s.what), why: String(s.why || "") }; }).slice(0, 8);
+  const r = x.reader || {};
+  return { summary: x.summary, working: x.working || [], opportunities: x.opportunities || [], reader: { ease: String(r.ease || "").toLowerCase(), verdict: String(r.verdict || ""), drop_off: String(r.drop_off || "") }, pauses, show_me };
+}
 // Competitive gap analysis: keep only what can be checked (real ranking positions, real draft blocks).
 function verifyGap(x, d, R) {
   const read = new Set((R.competitors || []).map(c => Number(c.pos)));
@@ -610,7 +675,8 @@ async function runReview() {
     { id: "site", label: `Site index: ${siteDomain()} (pages, overlap, keywords it ranks for)` },
     { id: "a", label: `Claude${CFG.web !== false ? " + web search" : ""}: unique value, evidence and trust` },
     { id: "gap", label: "Claude: competitive gap analysis (subtopics the top 10 share, and what they missed)" },
-    { id: "b", label: "Claude: search intent, passages, reading experience and graphic ideas" },
+    { id: "b", label: "Claude: search intent, passages and graphic ideas" },
+    { id: "rd", label: "Claude: reading experience (reads it as your audience would: where they pause, what to show)" },
     { id: "c", label: "Claude: links from this post and overlap" },
     { id: "in", label: "Site index + Claude: existing pages that should link to this post" },
     { id: "f", label: `Claude${CFG.web !== false ? " + web search" : ""}: refresh plan (older articles)` },
@@ -698,6 +764,8 @@ async function runReview() {
     const pG = (R.competitors || []).length >= 3
       ? (step("gap", "run"), task("gap", { ...base, skipped: R.competitorsSkipped || [], followupCandidates: fc.slice(0, 40) }).then(x => { R.G = verifyGap(x, d, R); const c = R.G.topics.filter(t => t.draft === "covered").length; step("gap", "ok", `${R.G.topics.length} common subtopics, you cover ${c} · ${R.G.gaps.length} gaps they missed`); }).catch(e => fail("gap", e)))
       : (step("gap", "skip", "fewer than 3 ranking pages could be read"), Promise.resolve());
+    step("rd", "run");
+    const pRD = task("reading", { ...base }).then(x => { R.RD = verifyReading(x, d); const rd = (d.stats || {}).read; step("rd", "ok", `${rd ? `grade ${rd.grade}, reading ease ${rd.ease} · ` : ""}${R.RD.pauses.length} place${R.RD.pauses.length === 1 ? "" : "s"} a reader would pause · ${R.RD.show_me.length} thing${R.RD.show_me.length === 1 ? "" : "s"} to show`); }).catch(e => fail("rd", e));
     const pB = task("intent_structure", { ...base, followupCandidates: fc.slice(0, 40) }).then(x => { R.B = x; step("b", "ok"); }).catch(e => fail("b", e));
     const pF = R.refresh ? (step("f", "run"), task("refresh", { ...base, published, ranking: R.ranking || [] }).then(x => { R.F = x; step("f", "ok", `${(x.net_new || []).length} net-new ideas · ${(x.outdated || []).length} outdated passages${x._searches ? ` · ${x._searches} web searches` : ""}`); }).catch(e => fail("f", e))) : (step("f", "skip", published ? `published ${published}, under 6 months old` : "not marked as a refresh"), Promise.resolve());
     const pLinks = pSite.then(async sd => {
@@ -715,7 +783,7 @@ async function runReview() {
         })().catch(e => fail("in", e)),
       ]);
     });
-    await Promise.all([pA, pB, pG, pF, pLinks]);
+    await Promise.all([pA, pB, pRD, pG, pF, pLinks]);
 
     const doms = ((R.A && R.A.evidence) || []).map(e => e.source_url || e.source_domain).filter(Boolean);
     if (doms.length) {
@@ -734,9 +802,9 @@ async function runReview() {
 const PRI = { high: 0, medium: 1, low: 2 };
 const factorLabel = (f) => { const g = GROUPS.find(g => g.factors[f]); return g ? g.factors[f] : f; };
 function allOpps(R) {
-  return [R.A, R.B, R.C].flatMap(x => (x && x.opportunities) || []).filter(o => o && FACTOR_GROUP[o.factor]).map(o => ({ ...o, priority: PRI[o.priority] != null ? o.priority : "medium" }));
+  return [R.A, R.B, R.RD, R.C].flatMap(x => (x && x.opportunities) || []).filter(o => o && FACTOR_GROUP[o.factor]).map(o => ({ ...o, priority: PRI[o.priority] != null ? o.priority : "medium" }));
 }
-function allWorking(R) { return [R.A, R.B, R.C].flatMap(x => (x && x.working) || []).filter(o => o && FACTOR_GROUP[o.factor]); }
+function allWorking(R) { return [R.A, R.B, R.RD, R.C].flatMap(x => (x && x.working) || []).filter(o => o && FACTOR_GROUP[o.factor]); }
 function quoteHtml(o) { return o.quote ? `<div class="quote">${o.block ? `<span class="small" style="font-style:normal">${esc(o.block)} · </span>` : ""}“${esc(o.quote)}”</div>` : ""; }
 function oppHtml(o, showGroup) {
   const g = GROUPS.find(g => g.id === FACTOR_GROUP[o.factor]);
@@ -794,6 +862,21 @@ function gapTSV(R) {
   const G = R.G; if (!G) return "";
   return ["Subtopic\tTop 10 pages covering it\tPositions\tYour draft\tBlock\tNote\tFix", ...G.topics.map(t => [t.topic, t.positions.length + " of " + G.read, t.positions.map(p => "#" + p).join(" "), t.draft, t.block, t.note, t.suggestion].map(v => String(v || "").replace(/[\t\n]+/g, " ")).join("\t"))].join("\n");
 }
+function readingTop(R) {
+    const st = R.stats || {}, rd = st.read || {}, X = R.RD || {}, rr = X.reader || {}, pz = X.pauses || [], sh = X.show_me || [];
+    const fact = (k, v, flag) => `<div class="fact${flag ? " flag" : ""}"><div class="k">${esc(k)}</div><div class="v">${v}</div></div>`;
+    const ecls = /^easy/.test(rr.ease) ? "good" : /fairly/.test(rr.ease) ? "good" : /effort/.test(rr.ease) ? "warn" : rr.ease ? "bad" : "neutral";
+    return `${rr.verdict ? `<div class="card"><div class="row"><span class="pill ${ecls}">${esc(rr.ease || "reader's take")}</span><span class="small muted">A first-time reader's take${rr.drop_off ? ` · most likely to stop reading at ${esc(rr.drop_off)}` : ""}</span></div><p style="margin:6px 0 0">${esc(rr.verdict)}</p></div>` : ""}
+    <div class="facts">
+      ${fact("Flesch-Kincaid grade", rd.grade == null ? "–" : `${fmt(rd.grade)} <span class="small muted">${esc(gradeLabel(rd.grade))}</span>`, rd.grade > 12)}
+      ${fact("Reading ease", rd.ease == null ? "–" : `${fmt(rd.ease)} <span class="small muted">${esc(easeLabel(rd.ease))}</span>`, rd.ease != null && rd.ease < 50)}
+      ${fact("Avg sentence", rd.avgSentence == null ? "–" : fmt(rd.avgSentence) + " words", rd.avgSentence > 22)}
+      ${fact("Sentences over 25 words", rd.sentences ? `${fmt(rd.longSentences)} of ${fmt(rd.sentences)}` : "–", rd.sentences && rd.longSentences / rd.sentences > 0.2)}
+      ${fact("Words with 3+ syllables", rd.complexPct == null ? "–" : rd.complexPct + "%", rd.complexPct > 20)}
+      ${fact("Passive sentences", rd.passive == null ? "–" : fmt(rd.passive), rd.passivePct > 15)}
+    </div>
+    <p class="small muted" style="margin:0">Flesch-Kincaid grade is the US school grade needed to read it comfortably; most blog content reads best around 8–10. Reading ease of 60+ is plain English (higher is easier). The topic's own terms, like "optimization", push both scores toward harder.</p>`;
+}
 function groupExtras(gid, R) {
   const A = R.A || {}, B = R.B || {}, C = R.C || {};
   if (gid === "value") {
@@ -819,9 +902,15 @@ function groupExtras(gid, R) {
     ${fu.length ? `<div><div class="sub-h">Follow-up questions</div><div class="table-wrap"><table class="mini"><thead><tr><th>Question</th><th>Source</th><th>Covered</th><th>Suggestion</th></tr></thead><tbody>${fu.map(f => { const c = String(f.covered || "").toLowerCase(); const cl = c === "yes" ? "yes" : c === "partly" ? "partly" : "no"; return `<tr><td>${esc(f.question)}</td><td class="small muted">${esc(f.source)}</td><td><span class="tick ${cl}">${cl === "yes" ? "✓ yes" : cl === "partly" ? "~ partly" : "✗ no"}</span>${f.where ? `<div class="small muted">${esc(f.where)}</div>` : ""}</td><td class="why" style="color:inherit">${esc(f.suggestion || "")}</td></tr>`; }).join("")}</tbody></table></div></div>` : ""}`;
   }
   if (gid === "reading") {
-    const st = R.stats || {};
+    const st = R.stats || {}, rd = st.read || {}, X = R.RD || {}, rr = X.reader || {}, pz = X.pauses || [], sh = X.show_me || [];
     const fact = (k, v, flag) => `<div class="fact${flag ? " flag" : ""}"><div class="k">${esc(k)}</div><div class="v">${v}</div></div>`;
-    return `<div class="facts">
+    const ecls = /^easy/.test(rr.ease) ? "good" : /fairly/.test(rr.ease) ? "good" : /effort/.test(rr.ease) ? "warn" : rr.ease ? "bad" : "neutral";
+    const hardSecs = (rd.sections || []).filter(x => rd.grade != null && x.grade >= rd.grade + 1.5).slice(0, 4);
+    return `    ${hardSecs.length ? `<div><div class="sub-h">Sections that read harder than the rest</div><div class="table-wrap"><table class="mini"><thead><tr><th>Section</th><th class="n">Grade</th><th class="n">Avg sentence</th></tr></thead><tbody>${hardSecs.map(x => `<tr><td>${esc(x.head)} <span class="small muted">${esc(x.block)}</span></td><td class="n">${fmt(x.grade)}</td><td class="n">${fmt(x.avgSentence)} words</td></tr>`).join("")}</tbody></table></div></div>` : ""}
+    ${pz.length ? `<div><div class="row between"><div class="sub-h">Where a reader would pause <span class="small muted">${pz.length} sentence${pz.length === 1 ? "" : "s"} or word${pz.length === 1 ? "" : "s"}, with a rewrite</span></div><button class="btn small" type="button" id="copy-pauses">Copy table</button></div><div class="table-wrap"><table class="mini"><thead><tr><th>Where</th><th>As written</th><th>What trips the reader</th><th>Rewrite</th></tr></thead><tbody>${pz.map(p => `<tr><td class="small"><b>${esc(p.block)}</b><div class="muted">${esc(clip(p.head, 50))}</div></td><td class="sentence">“${esc(p.quote)}”</td><td class="why"><span class="pill neutral">${esc(p.type)}</span> ${esc(p.why)}</td><td class="why" style="color:inherit">${esc(p.rewrite)}</td></tr>`).join("")}</tbody></table></div></div>` : (R.RD ? '<p class="small muted" style="margin:0">No sentences stood out as slowing the reader down.</p>' : "")}
+    ${sh.length ? `<div><div class="sub-h">Show it, don't just tell it <span class="small muted">where a screenshot or example would help the reader</span></div><div class="cards">${sh.map(s => `<div class="card"><div class="row"><span class="pill claude">${esc(s.need)}</span>${s.block ? `<span class="small muted">${esc(s.block)}${s.head ? " · " + esc(clip(s.head, 50)) : ""}</span>` : ""}</div><h4>${esc(s.what)}</h4>${s.quote ? `<div class="quote">“${esc(s.quote)}”</div>` : ""}${s.why ? `<p>${esc(s.why)}</p>` : ""}</div>`).join("")}</div></div>` : ""}
+    <div class="sub-h">Layout and images</div>
+    <div class="facts">
       ${fact("Words", fmt(st.words))}
       ${fact("Avg paragraph", fmt(st.avgPara) + " words", st.avgPara > 80)}
       ${fact("Paragraphs over 110 words", fmt(st.longParas), st.longParas > 2)}
@@ -877,6 +966,7 @@ function groupPanel(g, R, work, opps) {
   return `<section class="group" id="g-${g.id}"><header><div><h2>${esc(g.title)}</h2><p>${esc(g.q)}</p></div><span class="status ${st.cls}">${esc(st.label)}</span></header>
     <div class="body">
       ${st.headline ? `<p style="margin:0;font-size:14.5px">${esc(st.headline)}</p>` : ""}
+      ${g.id === "reading" ? readingTop(R) : ""}
       <div class="cols">
         <div class="col"><h3><span class="tick yes">✓</span> What's working</h3>${w.map(workHtml).join("") || '<p class="small muted">Nothing stood out here yet.</p>'}</div>
         <div class="col"><h3>Opportunities</h3>${o.map(x => oppHtml(x, false)).join("") || '<p class="small muted">No issues found.</p>'}</div>
@@ -884,11 +974,11 @@ function groupPanel(g, R, work, opps) {
       ${groupExtras(g.id, R)}
     </div></section>`;
 }
-const GROUP_REVIEW = { value: "A", trust: "A", answer: "B", passages: "B", reading: "B", connect: "C" };
+const GROUP_REVIEW = { value: "A", trust: "A", answer: "B", passages: "B", reading: "RD", connect: "C" };
 function groupStatus(gid, R, opps, work) {
-  const rv = R[GROUP_REVIEW[gid]];
+  const rv = gid === "reading" ? (R.RD || R.B) : R[GROUP_REVIEW[gid]];
   if (!rv || (!rv.summary && !(rv.working || []).length && !(rv.opportunities || []).length && !(rv.links || []).length)) return { cls: "none", label: "Not reviewed", headline: "This part of the review didn't run. Press Run again." };
-  const sm = [R.A, R.B, R.C].map(x => x && x.summary && x.summary[gid]).find(Boolean) || {};
+  const sm = [R.RD, R.A, R.B, R.C].map(x => x && x.summary && x.summary[gid]).find(Boolean) || {};
   const o = opps.filter(x => FACTOR_GROUP[x.factor] === gid), hi = o.filter(x => x.priority === "high").length;
   let s = String(sm.status || "").toLowerCase();
   if (!/strong|mixed|needs/.test(s)) s = hi ? "needs work" : o.length > 2 ? "mixed" : "strong";
@@ -911,6 +1001,7 @@ function glanceRows(R, opps, work, hasF) {
     let tf = o[0] ? `Top fix: ${clip(o[0].suggestion, 140)}` : "No fixes needed.";
     let ct = `${w.length} working · ${o.length} to fix`;
     if (g.id === "connect") ct = `${(R.links || []).length} out · ${(R.inbound || []).length} in`;
+    if (g.id === "reading" && R.RD) { const rd = (R.stats || {}).read; ct = `${rd ? "grade " + fmt(rd.grade) + " · " : ""}${R.RD.pauses.length} pauses · ${R.RD.show_me.length} to show`; if (!o[0] && R.RD.pauses[0]) tf = `Top fix: ${clip(R.RD.pauses[0].rewrite, 140)}`; }
     if (g.id === "value" && R.G && R.G.topics.length) { const c = R.G.topics.filter(t => t.draft === "covered").length; ct = `covers ${c} of ${R.G.topics.length} common subtopics · ${R.G.gaps.length} gaps`; }
     rows.push({ go: g.id, st, name: g.title, hl: st.headline || (w[0] ? w[0].point : g.q), tf, ct });
     if (g.id === "reading") { const gr = (R.B && R.B.graphics) || []; rows.push({ go: "graphics", st: { cls: gr.length ? "info" : "strong", label: gr.length ? `${gr.length} idea${gr.length === 1 ? "" : "s"}` : "None" }, name: "Graphic ideas", hl: gr.length ? clip(gr.map(x => x.title).join(" · "), 160) : "No strong graphic opportunities found.", tf: gr.length ? "Passages that would land better as a graphic, with what to keep in the text." : "", ct: "" }); }
@@ -961,6 +1052,7 @@ function renderFeedback(R, keepSection) {
   $("rerun-btn").onclick = () => { location.hash = "#content"; runReview(); };
   const cl = $("copy-links"); if (cl) cl.onclick = () => copyText(["Block\tSection\tAnchor\tLink to\tWhy", ...(R.links || []).map(l => [l.block, l.head, l.anchor, full(l.url), l.reason].join("\t"))].join("\n"));
   const cg = $("copy-gap"); if (cg) cg.onclick = () => copyText(gapTSV(R));
+  const cp = $("copy-pauses"); if (cp) cp.onclick = () => copyText(["Block\tSection\tAs written\tWhat trips the reader\tRewrite", ...((R.RD && R.RD.pauses) || []).map(p => [p.block, p.head, p.quote, p.type + ": " + p.why, p.rewrite].map(v => String(v || "").replace(/[\t\n]+/g, " ")).join("\t"))].join("\n"));
   const ci = $("copy-inbound"); if (ci) ci.onclick = () => copyText(["Page\tSection\tAnchor\tSuggested edit\tWhy", ...(R.inbound || []).map(l => [full(l.url), l.head, l.anchor, l.edit, l.reason].join("\t"))].join("\n"));
 }
 function feedbackText(R) {
@@ -976,6 +1068,15 @@ function feedbackText(R) {
   });
   if ((R.links || []).length) { lines.push("== LINKS FROM THIS POST =="); R.links.forEach(l => lines.push(`${l.block}: "${l.anchor}" → ${full(l.url)} (${l.reason})`)); lines.push(""); }
   if ((R.inbound || []).length) { lines.push("== LINKS TO THIS POST =="); R.inbound.forEach(l => lines.push(`${full(l.url)} · "${l.anchor}"${l.edit ? ` · edit: ${l.edit}` : ""} (${l.reason})`)); lines.push(""); }
+  const X = R.RD, rdS = (R.stats || {}).read;
+  if (X && (rdS || X.reader.verdict || X.pauses.length || X.show_me.length)) {
+    lines.push("== READING EXPERIENCE: DETAIL ==");
+    if (rdS) lines.push(`Flesch-Kincaid grade ${rdS.grade} (${gradeLabel(rdS.grade)}) · reading ease ${rdS.ease} (${easeLabel(rdS.ease)}) · average sentence ${rdS.avgSentence} words · ${rdS.longSentences} of ${rdS.sentences} sentences over 25 words`);
+    if (X.reader.verdict) lines.push(`Reader's take (${X.reader.ease}): ${X.reader.verdict}`);
+    X.pauses.forEach(p => lines.push(`PAUSE · ${p.block} (${p.type}): "${p.quote}" — ${p.why} REWRITE: ${p.rewrite}`));
+    X.show_me.forEach(s => lines.push(`SHOW · ${s.block || "?"} (${s.need}): ${s.what}${s.why ? " — " + s.why : ""}`));
+    lines.push("");
+  }
   if (R.G && (R.G.topics.length || R.G.gaps.length)) {
     lines.push("== COMPETITIVE GAP ANALYSIS ==");
     R.G.topics.forEach(t => lines.push(`${t.draft === "covered" ? "✓" : t.draft === "partly" ? "~" : "✗"} ${t.topic} (${t.positions.length} of ${R.G.read} top pages: ${t.positions.map(p => "#" + p).join(" ")})${t.block ? " · " + t.block : ""}${t.suggestion ? " FIX: " + t.suggestion : ""}`));
