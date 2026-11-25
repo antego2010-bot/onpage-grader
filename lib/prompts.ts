@@ -258,9 +258,34 @@ Reply with only JSON (no prose before or after):
 Give 3-6 net_new ideas, every outdated item you can find, and 2-6 changed items.`;
 }
 
+export function gapPrompt(ctx: any) {
+  const comps = (ctx.competitors || []).map((c: any) => `#${c.pos} ${c.title} (${domainOf(c.url)}, ${c.words || "?"} words)\n${(c.headings || []).map((h: string) => "  - " + h).join("\n") || "  (no subheadings found)"}`).join("\n\n");
+  const skipped = (ctx.skipped || []).map((x: any) => domainOf(x.url)).join(", ");
+  const fc = (ctx.followupCandidates || []).map((f: any) => `${f.q} [${f.src}${f.volume != null ? ", " + f.volume + "/mo" : ""}]`).join(" | ");
+  return `${voice(ctx)}
+
+TASK: COMPETITIVE GAP ANALYSIS for "${ctx.u.main_query}" (topic: ${ctx.u.topic}; audience: ${ctx.u.audience}).
+1. "topics": group the subheadings of the top-ranking pages below into shared subtopics. Different wording counts as the same subtopic when it covers the same thing ("What is GEO?" = "GEO explained" = "Generative engine optimization defined"). Only include subtopics that at least 3 of the pages cover. For each, list the ranking positions (#) of the pages that cover it, and judge the DRAFT: "covered" (a section or clear passage handles it), "partly" (mentioned but thin or buried), or "missing". Point to the draft block (B12) that covers it, if any. For partly/missing, give the fix in 1-2 sentences. Up to 15 topics, most common first.
+2. "gaps": what the top-ranking pages have MISSED (covered by at most 2 of them) that this audience clearly wants. Use the People Also Ask questions and searches below as evidence where they apply, plus your judgement of what a reader would still be asking after reading the top 10. Say where it fits in the draft and what form it should take. Prefer things only this writer/brand can add (own data, real examples, a framework, a template or tool) over generic sections. 3-6 gaps; skip anything the draft already covers well.
+
+TOP-RANKING PAGES (subheadings H2/H3, read from the live pages):
+${comps || "none could be read"}
+${skipped ? `\nCould not read: ${skipped}` : ""}
+
+People Also Ask and related searches: ${fc || "none"}
+
+DRAFT (block ids in brackets):
+${ctx.draftText}
+
+Reply with only JSON (no prose before or after):
+{"topics":[{"topic":"short name of the subtopic (max 8 words)","positions":[1,3,4],"examples":["how 1-2 competitors word it"],"draft":"covered|partly|missing","block":"B12 or empty","note":"how the draft handles it, or what's missing (1 sentence)","suggestion":"the fix if partly or missing, else empty"}],
+ "gaps":[{"idea":"short title","why":"why it gives the piece an edge, 1-2 sentences","evidence":"the PAA question or search it answers, or empty","covered_by":[],"where":"heading or block it belongs after","form":"section|example|data|framework|template|tool|faq|comparison"}]}`;
+}
+
 export const TASKS: Record<string, { build: (ctx: any) => string; web?: boolean; maxTokens?: number }> = {
   understand: { build: understandPrompt, maxTokens: 2000 },
   value: { build: valuePrompt, maxTokens: 16000 },
+  gap: { build: gapPrompt, maxTokens: 12000 },
   trust: { build: trustPrompt, web: true, maxTokens: 24000 },
   intent_structure: { build: intentStructurePrompt, maxTokens: 20000 },
   links: { build: linksPrompt, maxTokens: 8000 },
