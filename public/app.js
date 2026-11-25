@@ -7,7 +7,7 @@ const CONCL_RE = /^\s*(in\s+)?(conclusion|conclusions|final thoughts|closing tho
 const TYPE_LABEL = {};
 
 const GROUPS = [
-  { id: "value", title: "Unique value", q: "Would anyone else have written this?", factors: { info_gain: "Information gain", experience: "First-hand experience", asset: "Net-new asset" } },
+  { id: "value", title: "Competitive gap analysis", q: "What do the top 10 cover, have you covered it, and what can only you add?", factors: { info_gain: "Information gain", experience: "First-hand experience", asset: "Net-new asset" } },
   { id: "trust", title: "Evidence and trust", q: "Can a reader (and an AI system) trust and verify it?", factors: { evidence: "Evidence for claims", specificity: "Specific, direct claims", freshness: "Accuracy and freshness", tone: "Helpful, not promotional", author: "Author experience in the text" } },
   { id: "answer", title: "Satisfying search intent", q: "Does it give searchers what they came for, fast?", factors: { front_load: "Answer up front", followups: "Follow-up questions", intent_format: "Format matches intent", done_test: "The 'done' test" } },
   { id: "passages", title: "Passages AI can quote", q: "Could each section be lifted into an answer on its own?", factors: { self_contained: "Self-contained sections", headings: "Descriptive headings", naming: "Consistent naming" } },
@@ -506,6 +506,21 @@ function findAnchor(text, anchor) {
   let i = text.indexOf(a); if (i >= 0) return i;
   return text.toLowerCase().indexOf(a.toLowerCase());
 }
+// Competitive gap analysis: keep only what can be checked (real ranking positions, real draft blocks).
+function verifyGap(x, d, R) {
+  const read = new Set((R.competitors || []).map(c => Number(c.pos)));
+  const byId = new Map(d.blocks.map(b => [b.id, b]));
+  const st = (v) => { v = String(v || "").toLowerCase(); return /^cover/.test(v) ? "covered" : /part/.test(v) ? "partly" : "missing"; };
+  const topics = ((x && x.topics) || []).map(t => {
+    const pos = [...new Set((t.positions || []).map(Number).filter(p => read.has(p)))].sort((a, b) => a - b);
+    const b = byId.get(String(t.block || "").trim());
+    let draft = st(t.draft); if (draft !== "missing" && !b && t.block) draft = "partly";
+    return { topic: String(t.topic || "").trim(), positions: pos, examples: (t.examples || []).map(String).slice(0, 2), draft, block: b ? b.id : "", head: b ? b.head || "" : "", note: String(t.note || ""), suggestion: draft === "covered" ? "" : String(t.suggestion || "") };
+  }).filter(t => t.topic && t.positions.length >= 3).sort((a, b) => b.positions.length - a.positions.length || a.positions[0] - b.positions[0]);
+  const gaps = ((x && x.gaps) || []).map(g => ({ idea: String(g.idea || "").trim(), why: String(g.why || ""), evidence: String(g.evidence || ""), covered_by: [...new Set((g.covered_by || []).map(Number).filter(p => read.has(p)))], where: String(g.where || ""), form: String(g.form || "section").toLowerCase() }))
+    .filter(g => g.idea && g.covered_by.length <= 2);
+  return { topics, gaps, read: read.size, skipped: (R.competitorsSkipped || []).length };
+}
 function verifyLinks(list, d, lib) {
   const byId = new Map(d.blocks.map(b => [b.id, b])), libById = new Map((lib || []).map(r => [r.id, r]));
   const excluded = new Set([...d.internal, d.livePath].filter(Boolean));
@@ -594,6 +609,7 @@ async function runReview() {
     ...(d.livePath ? [{ id: "rank", label: "Moz API: what this page ranks for today" }] : []),
     { id: "site", label: `Site index: ${siteDomain()} (pages, overlap, keywords it ranks for)` },
     { id: "a", label: `Claude${CFG.web !== false ? " + web search" : ""}: unique value, evidence and trust` },
+    { id: "gap", label: "Claude: competitive gap analysis (subtopics the top 10 share, and what they missed)" },
     { id: "b", label: "Claude: search intent, passages, reading experience and graphic ideas" },
     { id: "c", label: "Claude: links from this post and overlap" },
     { id: "in", label: "Site index + Claude: existing pages that should link to this post" },
@@ -679,6 +695,9 @@ async function runReview() {
       if (!V) R.errors.push("Unique value: " + errCopy(v.reason)); if (!T) R.errors.push("Evidence and trust: " + errCopy(t.reason));
       step("a", V && T ? "ok" : "err", [V ? "" : "unique value failed", T ? (T._searches ? `${T._searches} web searches` : "") : "evidence and trust failed"].filter(Boolean).join(" · "));
     }).catch(e => fail("a", e));
+    const pG = (R.competitors || []).length >= 3
+      ? (step("gap", "run"), task("gap", { ...base, skipped: R.competitorsSkipped || [], followupCandidates: fc.slice(0, 40) }).then(x => { R.G = verifyGap(x, d, R); const c = R.G.topics.filter(t => t.draft === "covered").length; step("gap", "ok", `${R.G.topics.length} common subtopics, you cover ${c} · ${R.G.gaps.length} gaps they missed`); }).catch(e => fail("gap", e)))
+      : (step("gap", "skip", "fewer than 3 ranking pages could be read"), Promise.resolve());
     const pB = task("intent_structure", { ...base, followupCandidates: fc.slice(0, 40) }).then(x => { R.B = x; step("b", "ok"); }).catch(e => fail("b", e));
     const pF = R.refresh ? (step("f", "run"), task("refresh", { ...base, published, ranking: R.ranking || [] }).then(x => { R.F = x; step("f", "ok", `${(x.net_new || []).length} net-new ideas · ${(x.outdated || []).length} outdated passages${x._searches ? ` · ${x._searches} web searches` : ""}`); }).catch(e => fail("f", e))) : (step("f", "skip", published ? `published ${published}, under 6 months old` : "not marked as a refresh"), Promise.resolve());
     const pLinks = pSite.then(async sd => {
@@ -696,7 +715,7 @@ async function runReview() {
         })().catch(e => fail("in", e)),
       ]);
     });
-    await Promise.all([pA, pB, pF, pLinks]);
+    await Promise.all([pA, pB, pG, pF, pLinks]);
 
     const doms = ((R.A && R.A.evidence) || []).map(e => e.source_url || e.source_domain).filter(Boolean);
     if (doms.length) {
@@ -760,12 +779,27 @@ function serpPanel(R) {
     ${rank}
   </div>`;
 }
+const GAP_FORM = { section: "New section", example: "Real example", data: "Own data", framework: "Framework", template: "Template", tool: "Tool", faq: "FAQ", comparison: "Comparison" };
+function gapPanel(R) {
+  const G = R.G, T = G.topics, cov = T.filter(t => t.draft === "covered").length, part = T.filter(t => t.draft === "partly").length;
+  const pos = (ps) => ps.map(p => `<span class="pill neutral" title="Ranks #${p}">#${p}</span>`).join(" ");
+  return `<div class="card"><div class="row"><span class="pill ${cov === T.length ? "good" : cov >= T.length * 0.7 ? "warn" : "bad"}">${cov} of ${T.length} covered</span>${part ? `<span class="pill warn">${part} partly</span>` : ""}<span class="small muted">Subtopics at least 3 of the top 10 cover · ${G.read} ranking pages read${G.skipped ? `, ${G.skipped} skipped (blocked, video or social)` : ""}</span></div></div>
+  ${T.length ? `<div><div class="row between"><div class="sub-h">What the top 10 cover</div><button class="btn small" type="button" id="copy-gap">Copy table</button></div><div class="table-wrap"><table class="mini"><thead><tr><th>Subtopic</th><th class="n">Top 10</th><th>Your draft</th><th>Fix</th></tr></thead><tbody>${T.map(t => {
+    const cl = t.draft === "covered" ? "yes" : t.draft === "partly" ? "partly" : "no";
+    return `<tr><td><b>${esc(t.topic)}</b>${t.examples.length ? `<div class="small muted">e.g. “${t.examples.map(esc).join("”, “")}”</div>` : ""}</td><td class="n" style="white-space:normal;min-width:120px"><b>${t.positions.length}</b> of ${G.read}<div class="small">${pos(t.positions)}</div></td><td><span class="tick ${cl}">${cl === "yes" ? "✓ covered" : cl === "partly" ? "~ partly" : "✗ missing"}</span>${t.block ? `<div class="small muted">${esc(t.block)}${t.head ? " · " + esc(clip(t.head, 60)) : ""}</div>` : ""}${t.note ? `<div class="small muted">${esc(t.note)}</div>` : ""}</td><td class="why" style="color:inherit">${esc(t.suggestion) || '<span class="muted">—</span>'}</td></tr>`;
+  }).join("")}</tbody></table></div></div>` : '<p class="small muted">No subtopic is shared by 3 or more of the ranking pages that could be read.</p>'}
+  ${G.gaps.length ? `<div><div class="sub-h">Gaps the top 10 missed <span class="small muted">what would give this piece something extra</span></div><div class="cards">${G.gaps.map(g => `<div class="card"><div class="row"><span class="pill claude">${esc(GAP_FORM[g.form] || g.form)}</span><span class="small muted">${g.covered_by.length ? `only ${pos(g.covered_by)} touch${g.covered_by.length === 1 ? "es" : ""} it` : "none of the top 10 cover it"}</span></div><h4>${esc(g.idea)}</h4><p>${esc(g.why)}</p>${g.evidence ? `<p class="small"><b>Searchers ask:</b> ${esc(g.evidence)}</p>` : ""}${g.where ? `<p class="small muted"><b>Where:</b> ${esc(g.where)}</p>` : ""}</div>`).join("")}</div></div>` : ""}`;
+}
+function gapTSV(R) {
+  const G = R.G; if (!G) return "";
+  return ["Subtopic\tTop 10 pages covering it\tPositions\tYour draft\tBlock\tNote\tFix", ...G.topics.map(t => [t.topic, t.positions.length + " of " + G.read, t.positions.map(p => "#" + p).join(" "), t.draft, t.block, t.note, t.suggestion].map(v => String(v || "").replace(/[\t\n]+/g, " ")).join("\t"))].join("\n");
+}
 function groupExtras(gid, R) {
   const A = R.A || {}, B = R.B || {}, C = R.C || {};
   if (gid === "value") {
     const u = A.unique_points || [], c = A.commodity_points || [], miss = A.missing_points || [], assets = A.assets || [];
     return `${u.length || c.length ? `<div class="grid2"><div><div class="sub-h">Only this draft says</div><ul class="small" style="margin:0;padding-left:18px">${u.map(x => `<li>${esc(x)}</li>`).join("") || "<li class='muted'>Nothing clearly unique yet</li>"}</ul></div><div><div class="sub-h">Every ranking page already says</div><ul class="small" style="margin:0;padding-left:18px">${c.map(x => `<li>${esc(x)}</li>`).join("") || "<li class='muted'>—</li>"}</ul></div></div>` : ""}
-    ${miss.length ? `<div><div class="sub-h">Ranking pages cover it; this draft doesn't</div><ul class="small" style="margin:0;padding-left:18px">${miss.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>` : ""}
+    ${R.G ? gapPanel(R) : miss.length ? `<div><div class="sub-h">Ranking pages cover it; this draft doesn't</div><ul class="small" style="margin:0;padding-left:18px">${miss.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>` : ""}
     ${assets.length ? `<div><div class="sub-h">Net-new asset ideas</div><div class="cards">${assets.map(a => `<div class="card"><div class="row"><span class="pill claude">${esc(a.type)}</span><span class="pill ${a.effort === "low" ? "good" : a.effort === "high" ? "bad" : "warn"}">${esc(a.effort)} effort</span></div><h4>${esc(a.title)}</h4><p>${esc(a.what)}</p><p class="muted">${esc(a.why_unique)}</p>${a.moz_api ? `<p class="small"><b>Moz data:</b> ${esc(a.moz_api)}</p>` : ""}</div>`).join("")}</div></div>` : ""}`;
   }
   if (gid === "trust") {
@@ -877,6 +911,7 @@ function glanceRows(R, opps, work, hasF) {
     let tf = o[0] ? `Top fix: ${clip(o[0].suggestion, 140)}` : "No fixes needed.";
     let ct = `${w.length} working · ${o.length} to fix`;
     if (g.id === "connect") ct = `${(R.links || []).length} out · ${(R.inbound || []).length} in`;
+    if (g.id === "value" && R.G && R.G.topics.length) { const c = R.G.topics.filter(t => t.draft === "covered").length; ct = `covers ${c} of ${R.G.topics.length} common subtopics · ${R.G.gaps.length} gaps`; }
     rows.push({ go: g.id, st, name: g.title, hl: st.headline || (w[0] ? w[0].point : g.q), tf, ct });
     if (g.id === "reading") { const gr = (R.B && R.B.graphics) || []; rows.push({ go: "graphics", st: { cls: gr.length ? "info" : "strong", label: gr.length ? `${gr.length} idea${gr.length === 1 ? "" : "s"}` : "None" }, name: "Graphic ideas", hl: gr.length ? clip(gr.map(x => x.title).join(" · "), 160) : "No strong graphic opportunities found.", tf: gr.length ? "Passages that would land better as a graphic, with what to keep in the text." : "", ct: "" }); }
   });
@@ -925,6 +960,7 @@ function renderFeedback(R, keepSection) {
   $("copy-fb").onclick = () => copyText(feedbackText(R));
   $("rerun-btn").onclick = () => { location.hash = "#content"; runReview(); };
   const cl = $("copy-links"); if (cl) cl.onclick = () => copyText(["Block\tSection\tAnchor\tLink to\tWhy", ...(R.links || []).map(l => [l.block, l.head, l.anchor, full(l.url), l.reason].join("\t"))].join("\n"));
+  const cg = $("copy-gap"); if (cg) cg.onclick = () => copyText(gapTSV(R));
   const ci = $("copy-inbound"); if (ci) ci.onclick = () => copyText(["Page\tSection\tAnchor\tSuggested edit\tWhy", ...(R.inbound || []).map(l => [full(l.url), l.head, l.anchor, l.edit, l.reason].join("\t"))].join("\n"));
 }
 function feedbackText(R) {
@@ -940,6 +976,12 @@ function feedbackText(R) {
   });
   if ((R.links || []).length) { lines.push("== LINKS FROM THIS POST =="); R.links.forEach(l => lines.push(`${l.block}: "${l.anchor}" → ${full(l.url)} (${l.reason})`)); lines.push(""); }
   if ((R.inbound || []).length) { lines.push("== LINKS TO THIS POST =="); R.inbound.forEach(l => lines.push(`${full(l.url)} · "${l.anchor}"${l.edit ? ` · edit: ${l.edit}` : ""} (${l.reason})`)); lines.push(""); }
+  if (R.G && (R.G.topics.length || R.G.gaps.length)) {
+    lines.push("== COMPETITIVE GAP ANALYSIS ==");
+    R.G.topics.forEach(t => lines.push(`${t.draft === "covered" ? "✓" : t.draft === "partly" ? "~" : "✗"} ${t.topic} (${t.positions.length} of ${R.G.read} top pages: ${t.positions.map(p => "#" + p).join(" ")})${t.block ? " · " + t.block : ""}${t.suggestion ? " FIX: " + t.suggestion : ""}`));
+    R.G.gaps.forEach(g => lines.push(`GAP · ${g.idea} (${GAP_FORM[g.form] || g.form}): ${g.why}${g.evidence ? " Searchers ask: " + g.evidence : ""}${g.where ? " Where: " + g.where : ""}`));
+    lines.push("");
+  }
   const ev = (R.A && R.A.evidence) || []; if (ev.length) { lines.push("== EVIDENCE TO ADD =="); ev.forEach(e => lines.push(`${e.block}: "${e.claim}" — needs ${e.need}: ${e.suggestion}${e.source_name ? ` (try ${e.source_name}${e.source_domain ? ", " + e.source_domain : ""})` : ""}`)); lines.push(""); }
   const gr = (R.B && R.B.graphics) || []; if (gr.length) { lines.push("== GRAPHIC IDEAS =="); gr.forEach(g => lines.push(`${g.block}: ${g.title} (${g.type}) — ${g.why}`)); lines.push(""); }
   const F = R.F; if (F && (F.scope || (F.net_new || []).length)) {
