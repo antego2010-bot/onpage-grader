@@ -3,6 +3,8 @@
 // ================= constants =================
 // On-page grader for SEO & AI Search (Vercel version). Keys are the user's own: kept in this browser, sent per request, never stored on the server.
 const SQ = (keyword) => ({ keyword, locale: "en-US", device: "desktop", engine: "google" });
+// On mozapitools.app the page is served through the shared domain; API calls go straight to this tool's own server.
+const API_BASE = /(^|\.)mozapitools\.app$/.test(location.hostname) ? "https://onpage-grader.vercel.app" : "";
 const CONCL_RE = /^\s*(in\s+)?(conclusion|conclusions|final thoughts|closing thoughts|wrapping (it )?up|wrap[- ]up|to sum (it )?up|summing up|in summary|summary|the bottom line|bottom line|over to you|tl;?dr|parting thoughts|last words)\b/i;
 const TYPE_LABEL = {};
 
@@ -78,7 +80,7 @@ async function api(path, payload, opts = {}) {
   const headers = { "content-type": "application/json" };
   if (CFG.moz) headers["x-moz-token"] = CFG.moz;
   if (CFG.claude) headers["x-claude-key"] = CFG.claude;
-  const res = await fetch("/api/" + path, { method: payload === undefined ? "GET" : "POST", headers, body: payload === undefined ? undefined : JSON.stringify(payload), signal: opts.signal });
+  const res = await fetch(API_BASE + "/api/" + path, { method: payload === undefined ? "GET" : "POST", headers, body: payload === undefined ? undefined : JSON.stringify(payload), signal: opts.signal });
   let data = null; try { data = await res.json(); } catch (e) {}
   if (!res.ok) { const er = (data && data.error) || {}; throw new ApiError(er.message || `Request failed (${res.status})`, er.code || "http_" + res.status, res.status); }
   return data;
