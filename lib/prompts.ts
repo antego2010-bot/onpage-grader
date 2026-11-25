@@ -132,7 +132,7 @@ export function intentStructurePrompt(ctx: any) {
   const compOutlines = (ctx.competitors || []).map((c: any) => `#${c.pos} ${domainOf(c.url)}: ${(c.headings || []).slice(0, 14).join(" / ")}`).join("\n");
   return `${voice(ctx)}
 
-TASK: Review SATISFYING SEARCH INTENT ("answer" section), PASSAGES AI CAN QUOTE ("passages") and READING EXPERIENCE ("reading"), and suggest GRAPHIC IDEAS.
+TASK: Review SATISFYING SEARCH INTENT ("answer" section) and PASSAGES AI CAN QUOTE ("passages"), and suggest GRAPHIC IDEAS. (Reading experience is reviewed separately.)
 Factors (use these exact ids):
 - front_load: does the answer the reader came for appear in the first lines (title, intro, first lines of each section)? AI systems cite the top of pages most. Flag long throat-clearing intros.
 - followups: which follow-up questions (list below, from Moz People Also Ask, Moz keyword suggestions and fan-out searches) the draft answers, partly answers or misses. Ignore off-topic candidates.
@@ -141,8 +141,6 @@ Factors (use these exact ids):
 - self_contained: sections that only make sense with surrounding context ("as mentioned above", undefined references). Do NOT ask for artificially short chunks.
 - headings: headings that don't say what the section answers.
 - naming: tools, people, concepts named inconsistently; terms not defined on first use.
-- visuals: image coverage (long text-only stretches), images without useful alt text, images that add nothing. Put specific graphic suggestions in "graphics", not here.
-- scannability: overlong paragraphs, missing lists or tables, key info buried mid-paragraph.
 GRAPHIC IDEAS ("graphics"): passages that would land better as an on-brand graphic (comparison table, flowchart, framework diagram, stat callout, checklist, annotated screenshot, timeline, matrix, hub-and-spoke, pyramid). Give each a working title. The key point must also stay in the body text, since text inside images can't be quoted by search or AI.
 
 CONTEXT
@@ -159,13 +157,50 @@ DRAFT (block ids in brackets; links shown as markdown):
 ${ctx.draftText}
 
 Reply with only JSON (no prose before or after):
-{${SUMMARY(["answer", "passages", "reading"])}
- "working":[{"factor":"front_load|followups|intent_format|done_test|self_contained|headings|naming|visuals|scannability","point":"...","quote":"exact short quote or empty","block":"B12 or empty"}],
+{${SUMMARY(["answer", "passages"])}
+ "working":[{"factor":"front_load|followups|intent_format|done_test|self_contained|headings|naming","point":"...","quote":"exact short quote or empty","block":"B12 or empty"}],
  "opportunities":[{"factor":"...","priority":"high|medium|low","block":"B12 or empty","quote":"exact short quote","issue":"1-2 sentences","suggestion":"concrete fix, 1-3 sentences"}],
  "opening":{"verdict":"answers early|answers late|never answers directly","where":"B12 or heading where the core answer first appears","suggested_opening":"a 1-2 sentence direct answer the writer could adapt, in the draft's own voice and facts (no invented facts)"},
  "followups":[{"question":"...","source":"People Also Ask|Moz suggestion|Fan-out","covered":"yes|partly|no","where":"B12 or heading, if covered","suggestion":"if partly/no: where and how to answer it in 1 sentence"}],
  "graphics":[{"title":"working title","block":"B12","passage":"exact short quote","type":"comparison table|flowchart|framework diagram|stat callout|checklist|annotated screenshot|timeline|matrix|other","why":"1 sentence","keep_in_text":"the key point that must remain in the body text"}]}
 Include only relevant follow-ups (max 12), 3-8 graphic ideas where the opportunity genuinely exists, and as many opportunities as are useful (typically 8-16).`;
+}
+
+export function readingPrompt(ctx: any) {
+  const st = ctx.stats || {}, rd = st.read || {};
+  const longS = (rd.longest || []).map((x: any) => `[${x.block}] ${x.words} words: ${x.text}`).join("\n");
+  const secs = (rd.sections || []).slice(0, 8).map((x: any) => `${x.head} (from ${x.block}): grade ${x.grade}, ${x.avgSentence} words per sentence`).join("\n");
+  return `${voice(ctx)}
+
+TASK: Review the READING EXPERIENCE ("reading" section). Read the draft start to finish the way a real reader would after landing on it from a search: ${ctx.u.audience || "the target reader"}. Judge how easy it is to read at a base level, sentence by sentence. This is about the reading itself, not SEO.
+1. "reader": your honest experience as that reader. How easy was it? Where did you speed up, where did you slow down or reread, where would you skim or stop? First person ("I..."), 3-5 sentences, specific to this draft.
+2. "pauses": sentences and words that would make this reader pause, reread or lose the thread: sentences that are too long or carry too many clauses, jargon or acronyms not explained for this audience, vague references ("this", "it", "the above" with no clear subject), awkward or clunky phrasing, filler, stacked nouns, double negatives, passive voice that hides who does what, a word harder than it needs to be. Quote the exact sentence or phrase (copy it character for character, the whole sentence even if long) and give a rewrite with the same meaning and facts, in the writer's voice. Long is not always bad: only flag what actually slows the reader. Up to 15, worst first.
+3. "show_me": places where the reader would want to SEE it rather than be told: a screenshot (of a tool, a setting, a SERP, a report), a real example, a worked example, a before-and-after, a template or sample. Name exactly what to show (which tool and which screen, which example). Skip places that already have an image right next to them. 3-8, most useful first.
+4. "opportunities" and "working" for these factors only:
+- ease: overall reading level and flow for this audience; sections much harder to read than the rest (see the section grades below); terms that need defining for this audience. Don't repeat single sentences already listed in "pauses".
+- visuals: image coverage (long text-only stretches), images without useful alt text, images that add nothing. Designed graphics are suggested elsewhere; don't list them.
+- scannability: overlong paragraphs, missing lists or tables, key info buried mid-paragraph.
+
+MEASURED (computed from the draft text):
+Flesch-Kincaid grade ${rd.grade ?? "?"} (US school grade; most blog content reads best around 8-10). Flesch reading ease ${rd.ease ?? "?"} (60-70 = plain English, higher is easier). ${fmt(rd.sentences)} sentences, average ${rd.avgSentence ?? "?"} words; ${fmt(rd.longSentences)} over 25 words, ${fmt(rd.veryLong)} over 35. ${rd.complexPct ?? "?"}% of words have 3+ syllables. About ${fmt(rd.passive)} sentences look passive.
+The topic's own terms (e.g. "optimization") push the grade up; don't penalise necessary terms this audience knows.
+Section grades (hardest first):
+${secs || "n/a"}
+Longest sentences:
+${longS || "none over 25 words"}
+Paragraphs: average ${st.avgPara ?? "?"} words, ${st.longParas ?? "?"} over 110 words. Longest text-only stretch: ${st.longestRun ?? "?"} words (in "${st.longestRunAt || "intro"}"). ${st.lists ?? "?"} list items, ${st.tables ?? "?"} tables. Images: ${st.images == null ? "unknown (a live page: don't judge image count)" : `${st.images} (${st.imagesNoAlt} without alt text)`}.
+Content type: ${ctx.u.content_type}. Topic: ${ctx.u.topic}.
+
+DRAFT (block ids in brackets; images shown as IMAGE):
+${ctx.draftText}
+
+Reply with only JSON (no prose before or after):
+{${SUMMARY(["reading"])}
+ "reader":{"ease":"easy|fairly easy|takes effort|hard","verdict":"3-5 sentences, first person, as this reader","drop_off":"B12 or heading where a reader is most likely to stop reading, or empty"},
+ "pauses":[{"block":"B12","quote":"the exact sentence or phrase","type":"long sentence|too many clauses|jargon|unexplained acronym|vague reference|awkward phrasing|filler|stacked nouns|passive voice|double negative|hard word","why":"what trips the reader, 1 sentence","rewrite":"the rewrite"}],
+ "show_me":[{"block":"B12","quote":"exact short quote of the passage","need":"screenshot|example|worked example|before and after|template|sample","what":"exactly what to show","why":"1 sentence"}],
+ "working":[{"factor":"ease|visuals|scannability","point":"...","quote":"exact short quote or empty","block":"B12 or empty"}],
+ "opportunities":[{"factor":"ease|visuals|scannability","priority":"high|medium|low","block":"B12 or empty","quote":"exact short quote","issue":"1-2 sentences","suggestion":"concrete fix, 1-3 sentences"}]}`;
 }
 
 export const LINK_RULES = `Internal linking rules (apply strictly):
@@ -288,6 +323,7 @@ export const TASKS: Record<string, { build: (ctx: any) => string; web?: boolean;
   gap: { build: gapPrompt, maxTokens: 12000 },
   trust: { build: trustPrompt, web: true, maxTokens: 24000 },
   intent_structure: { build: intentStructurePrompt, maxTokens: 20000 },
+  reading: { build: readingPrompt, maxTokens: 14000 },
   links: { build: linksPrompt, maxTokens: 8000 },
   inbound: { build: inboundPrompt, maxTokens: 6000 },
   refresh: { build: refreshPrompt, web: true, maxTokens: 24000 },
