@@ -319,7 +319,7 @@ Reply with only JSON (no prose before or after):
 
 export function fixPrompt(ctx: any) {
   const f = ctx.fix || {}, u = ctx.u || {};
-  const src = f.source_url ? ` Source to cite (use it as a markdown link): ${f.source_name || domainOf(f.source_url)} ${f.source_url}.` : f.source_name ? ` Suggested source (no URL known, so don't invent one; name it and add a [link: ...] placeholder): ${f.source_name}${f.source_domain ? " (" + f.source_domain + ")" : ""}.` : "";
+  const src = f.source_url ? ` Source to cite (use it as a markdown link): ${f.source_name || domainOf(f.source_url)} ${f.source_url}.` : f.source_name ? ` Suggested source (no URL known, so don't invent one; name it in plain text followed by [add link: domain]; never write a markdown link without a real https URL): ${f.source_name}${f.source_domain ? " (" + f.source_domain + ")" : ""}.` : "";
   const what: Record<string, string> = {
     opp: `From the "${f.group}" feedback (${f.factor}). Problem: ${f.issue}\nRecommended fix: ${f.suggestion}${f.quote ? `\nThe passage it's about (block ${f.block || "?"}): "${f.quote}"` : "\nNo passage was quoted: choose where the fix belongs."}`,
     evidence: `Unsupported claim in block ${f.block}: "${f.claim}". It needs: ${f.need}. Recommended fix: ${f.suggestion}.${src} Keep the claim's wording as far as possible and attach the evidence to it; if it can't be supported, soften it so it's accurate.`,
