@@ -317,6 +317,39 @@ Reply with only JSON (no prose before or after):
  "gaps":[{"idea":"short title","why":"why it gives the piece an edge, 1-2 sentences","evidence":"the PAA question or search it answers, or empty","covered_by":[],"where":"heading or block it belongs after","form":"section|example|data|framework|template|tool|faq|comparison"}]}`;
 }
 
+export function fixPrompt(ctx: any) {
+  const f = ctx.fix || {}, u = ctx.u || {};
+  const src = f.source_url ? ` Source to cite (use it as a markdown link): ${f.source_name || domainOf(f.source_url)} ${f.source_url}.` : f.source_name ? ` Suggested source (no URL known, so don't invent one; name it and add a [link: ...] placeholder): ${f.source_name}${f.source_domain ? " (" + f.source_domain + ")" : ""}.` : "";
+  const what: Record<string, string> = {
+    opp: `From the "${f.group}" feedback (${f.factor}). Problem: ${f.issue}\nRecommended fix: ${f.suggestion}${f.quote ? `\nThe passage it's about (block ${f.block || "?"}): "${f.quote}"` : "\nNo passage was quoted: choose where the fix belongs."}`,
+    evidence: `Unsupported claim in block ${f.block}: "${f.claim}". It needs: ${f.need}. Recommended fix: ${f.suggestion}.${src} Keep the claim's wording as far as possible and attach the evidence to it; if it can't be supported, soften it so it's accurate.`,
+    gap_topic: `Most top-ranking pages cover the subtopic "${f.topic}", and this draft ${f.draft === "partly" ? "covers it only partly" : "doesn't cover it"}${f.block ? ` (closest block: ${f.block})` : ""}. ${f.note || ""} Recommended fix: ${f.suggestion}. ${f.draft === "partly" ? "Expand the existing passage (edits) and add a short paragraph if needed." : "Add it where it fits best, as a new H2 or H3 section if it deserves one, otherwise a paragraph."}`,
+    gap_idea: `A gap the top-ranking pages miss that would give this piece an edge: "${f.idea}" (form: ${f.form}). Why: ${f.why}${f.evidence ? ` Searchers ask: "${f.evidence}".` : ""} Where it belongs: ${f.where || "your choice"}. Add it as a new section. Where it needs ${ctx.brand}'s own data, examples, a template or a tool, write the surrounding prose and leave clear [placeholders] for what only the writer can supply.`,
+    hard_section: `The section "${f.head}" reads much harder than the rest of the draft (Flesch-Kincaid grade ${f.grade}, ${f.avgSentence} words per sentence). Rewrite its paragraphs and list items in plainer language: shorter sentences, everyday words, same facts and meaning. Return one edit per block you change, with "find" set to that block's whole current text. Leave headings alone.`,
+  };
+  return `You are a senior editor for ${ctx.brand} (${ctx.site}), applying ONE piece of feedback directly to a writer's draft. The writer will see the original crossed out and your text next to it, and accept or reject it.
+Draft: "${ctx.title || u.topic || ""}" · topic: ${u.topic || "?"} · audience: ${u.audience || "?"} · content type: ${u.content_type || "?"}
+
+THE FIX TO APPLY
+${what[f.kind] || JSON.stringify(f)}
+
+RULES
+- Change only what the fix needs. Keep the writer's voice, tone, tense, spelling (US/UK) and formatting conventions.
+- "find" must be copied exactly, character for character, from the CURRENT TEXT of the block you name (shown below). Use whole sentences, as short as possible. "replace" is the full replacement for "find".
+- Never invent statistics, study results, quotes, customer names, examples presented as real, or URLs. Where the fix needs something only the writer has (their data, a screenshot, a real example, a source), write a clear placeholder in square brackets, e.g. [Add ${ctx.brand} data: share of …]. Use a link only if its URL is given above, as a markdown link [anchor](url).
+- New text must be finished, publishable prose (not notes or advice to the writer), except for the bracketed placeholders.
+- Use "insert" for new paragraphs, list items or sections: "after" is the block id they go after; "type" is h2, h3, p or li.
+
+THE DRAFT (block ids in brackets; full text for the relevant section, the first words of the rest)
+${ctx.outline || ""}
+
+Reply with only JSON:
+{"edits":[{"block":"B12","find":"exact current text","replace":"new text"}],
+ "insert":{"after":"B12","blocks":[{"type":"p","text":"..."}]},
+ "note":"one short sentence on what you changed"}
+Either "edits" or "insert" may be empty, not both.`;
+}
+
 export const TASKS: Record<string, { build: (ctx: any) => string; web?: boolean; maxTokens?: number }> = {
   understand: { build: understandPrompt, maxTokens: 2000 },
   value: { build: valuePrompt, maxTokens: 16000 },
@@ -324,6 +357,7 @@ export const TASKS: Record<string, { build: (ctx: any) => string; web?: boolean;
   trust: { build: trustPrompt, web: true, maxTokens: 24000 },
   intent_structure: { build: intentStructurePrompt, maxTokens: 20000 },
   reading: { build: readingPrompt, maxTokens: 14000 },
+  fix: { build: fixPrompt, maxTokens: 6000 },
   links: { build: linksPrompt, maxTokens: 8000 },
   inbound: { build: inboundPrompt, maxTokens: 6000 },
   refresh: { build: refreshPrompt, web: true, maxTokens: 24000 },
