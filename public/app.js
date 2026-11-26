@@ -1174,8 +1174,34 @@ function edFromBlocks(d) {
 }
 
 // ---- which document is open
+// ---- undo / redo for everything in the editor (typing, formatting, fixes, accept/reject)
+const UNDO = { st: [], i: -1, t: 0 };
+function edCaret() {
+  const s = window.getSelection(), doc = edDoc(); if (!s.rangeCount || !doc.contains(s.anchorNode)) return null;
+  const r = document.createRange(); r.selectNodeContents(doc); r.setEnd(s.anchorNode, s.anchorOffset); return r.toString().length;
+}
+function edSetCaret(off) {
+  if (off == null) return; const doc = edDoc(); const w = document.createTreeWalker(doc, NodeFilter.SHOW_TEXT); let pos = 0, last = null;
+  while (w.nextNode()) { const n = w.currentNode, L = n.nodeValue.length; last = n; if (pos + L >= off) { const r = document.createRange(); r.setStart(n, Math.max(0, off - pos)); r.collapse(true); const s = window.getSelection(); s.removeAllRanges(); s.addRange(r); return; } pos += L; }
+  if (last) { const r = document.createRange(); r.setStart(last, last.nodeValue.length); r.collapse(true); const s = window.getSelection(); s.removeAllRanges(); s.addRange(r); }
+}
+function edSnapReset() { UNDO.st = [{ h: edDoc().innerHTML, c: null }]; UNDO.i = 0; clearTimeout(UNDO.t); }
+function edSnap() {
+  clearTimeout(UNDO.t); const h = edDoc().innerHTML;
+  if (UNDO.i >= 0 && UNDO.st[UNDO.i].h === h) return;
+  UNDO.st = UNDO.st.slice(0, UNDO.i + 1); UNDO.st.push({ h, c: edCaret() });
+  if (UNDO.st.length > 300) UNDO.st.shift(); UNDO.i = UNDO.st.length - 1;
+}
+function edHistory(dir) {
+  edSnap();
+  const j = UNDO.i + dir; if (j < 0 || j >= UNDO.st.length) { toast(dir < 0 ? "Nothing to undo." : "Nothing to redo."); return; }
+  const caret = (dir < 0 ? UNDO.st[UNDO.i] : UNDO.st[j]).c;
+  UNDO.i = j; edDoc().innerHTML = UNDO.st[j].h; edHidePop(); edDoc().focus(); edSetCaret(caret);
+  edSave(); edRefresh();
+}
+const edUndo = () => edHistory(-1), edRedo = () => edHistory(1);
 function edSet(key, html) {
-  ED.key = key; edDoc().innerHTML = html; edRefresh();
+  ED.key = key; edDoc().innerHTML = html; edSnapReset(); edRefresh();
 }
 function edFromDraft(d) {
   ED.draft = d; edSet("draft", edFromBlocks(d)); edSave();
@@ -1260,7 +1286,9 @@ function edFind(root, needle) {
 const edBlock = (id) => id ? edDoc().querySelector(`[data-b="${String(id).trim()}"]`) : null;
 const edCid = () => "c" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 function edMd(t) {
-  return esc(String(t || "")).replace(/\[([^\]]+)\]\((https:\/\/[^)\s]+)\)/g, '<a href="$2">$1</a>').replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  return esc(String(t || "")).replace(/\[([^\]]+)\]\((https:\/\/[^)\s]+)\)/g, '<a href="$2">$1</a>')
+    .replace(/\[([^\]]+)\]\(\s*(?:link|url|add link|source)?\s*:?\s*([^)]*)\)/gi, (m, a, b) => `${a} [add link${b.trim() ? ": " + b.trim() : ""}]`)
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
 }
 function edReplace(range, text, cid) {
   const del = document.createElement("del"); del.dataset.c = cid;
@@ -1326,7 +1354,9 @@ async function implementFix(i, btn) {
   if (!edEnsure(R)) { toast("Load the same content on the Content tab first, then implement fixes."); return; }
   btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> Adding to editor…';
   try {
+    edSnap();
     const cid = await applyFix(f);
+    edSnap();
     R.applied = R.applied || {}; R.applied[f.key] = cid;
     edSave(); edRefresh(); saveHistory(R);
     document.querySelectorAll("[data-fix]").forEach(b => { const g = FIXES[Number(b.dataset.fix)]; if (g && g.key === f.key) { b.disabled = false; b.classList.add("done"); b.textContent = "✓ In editor · View"; } });
@@ -1442,7 +1472,7 @@ function edHidePop() { $("ed-pop").hidden = true; ED.pop = null; }
 function bindEditor() {
   const doc = edDoc();
   let spyRaf = 0; window.addEventListener("scroll", () => { if (spyRaf) return; spyRaf = requestAnimationFrame(() => { spyRaf = 0; edSpy(); }); }, { passive: true });
-  doc.addEventListener("input", () => { clearTimeout(ED.saveT); ED.saveT = setTimeout(() => { edSave(); edRefresh(); }, 500); });
+  doc.addEventListener("input", () => { clearTimeout(UNDO.t); UNDO.t = setTimeout(edSnap, 400); clearTimeout(ED.saveT); ED.saveT = setTimeout(() => { edSave(); edRefresh(); }, 500); });
   doc.addEventListener("click", (e) => {
     const ch = e.target.closest("[data-c]");
     if (!ch || !doc.contains(ch)) { edHidePop(); return; }
@@ -1452,7 +1482,7 @@ function bindEditor() {
     const wrap = (pop.offsetParent || doc.parentElement).getBoundingClientRect(), r = ch.getBoundingClientRect();
     pop.style.top = (r.bottom - wrap.top + 6) + "px"; pop.style.left = Math.max(8, Math.min(r.left - wrap.left, wrap.width - 220)) + "px";
   });
-  $("ed-pop").querySelectorAll("[data-act]").forEach(b => b.onmousedown = (e) => { e.preventDefault(); if (!ED.pop) return; edResolve(ED.pop, b.dataset.act === "accept"); edHidePop(); edSave(); edRefresh(); });
+  $("ed-pop").querySelectorAll("[data-act]").forEach(b => b.onmousedown = (e) => { e.preventDefault(); if (!ED.pop) return; edSnap(); edResolve(ED.pop, b.dataset.act === "accept"); edSnap(); edHidePop(); edSave(); edRefresh(); });
   document.querySelectorAll("#ed-toolbar [data-cmd]").forEach(b => b.onmousedown = (e) => { e.preventDefault(); const [c, v] = b.dataset.cmd.split(":"); edCmd(c, v ? "<" + v + ">" : undefined); });
   document.addEventListener("selectionchange", () => { if (!$("view-editor").hidden) edSyncStyle(); });
   $("ed-style").onchange = () => {
@@ -1472,8 +1502,8 @@ function bindEditor() {
   $("ed-link-ok").onclick = addLink;
   $("ed-link-url").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addLink(); } if (e.key === "Escape") $("ed-linkbar").hidden = true; });
   $("ed-link-cancel").onclick = () => { $("ed-linkbar").hidden = true; };
-  $("ed-accept-all").onclick = () => { edResolveAll(true); edSave(); edRefresh(); toast("All changes accepted."); };
-  $("ed-reject-all").onclick = () => { edResolveAll(false); edSave(); edRefresh(); toast("All changes rejected."); };
+  $("ed-accept-all").onclick = () => { edSnap(); edResolveAll(true); edSnap(); edSave(); edRefresh(); toast("All changes accepted."); };
+  $("ed-reject-all").onclick = () => { edSnap(); edResolveAll(false); edSnap(); edSave(); edRefresh(); toast("All changes rejected."); };
   $("ed-docx").onclick = () => edDownload(edDocx(edDoc(), true), edFileName(""));
   $("ed-docx-clean").onclick = () => edDownload(edDocx(edCleanClone(), false), edFileName("-clean"));
   $("ed-gdoc").onclick = edGoogleDoc;
@@ -1502,7 +1532,7 @@ const edIcon = (k) => `<svg width="18" height="18" viewBox="0 0 24 24" fill="non
 const ED_COLORS = ["#000000", "#434343", "#666666", "#999999", "#b7b7b7", "#ffffff", "#980000", "#ff0000", "#ff9900", "#ffff00", "#00ff00", "#00ffff", "#4a86e8", "#0000ff", "#9900ff", "#ff00ff", "#e6b8af", "#f4cccc", "#fce5cd", "#fff2cc", "#d9ead3", "#d0e0e3", "#c9daf8", "#cfe2f3", "#d9d2e9", "#ead1dc", "#cc4125", "#e06666", "#f6b26b", "#ffd966", "#93c47d", "#76a5af", "#6d9eeb", "#6fa8dc", "#8e7cc3", "#c27ba0", "#a61c00", "#cc0000", "#e69138", "#f1c232", "#6aa84f", "#45818e", "#3c78d8", "#3d85c6", "#674ea7", "#a64d79"];
 function edRestore() { const d = edDoc(); d.focus(); if (ED.lastRange) { const s = window.getSelection(); s.removeAllRanges(); s.addRange(ED.lastRange); } }
 function edKeepRange() { const s = window.getSelection(); if (s.rangeCount && edDoc().contains(s.anchorNode)) ED.lastRange = s.getRangeAt(0).cloneRange(); }
-function edExec(cmd, val, css) { edRestore(); document.execCommand("styleWithCSS", false, !!css); document.execCommand(cmd, false, val); document.execCommand("styleWithCSS", false, false); edKeepRange(); edDoc().dispatchEvent(new Event("input")); edSyncStyle(); }
+function edExec(cmd, val, css) { edSnap(); edRestore(); document.execCommand("styleWithCSS", false, !!css); document.execCommand(cmd, false, val); document.execCommand("styleWithCSS", false, false); edKeepRange(); edDoc().dispatchEvent(new Event("input")); edSyncStyle(); }
 function edSelBlocks() {
   const s = window.getSelection(); if (!s.rangeCount) return [];
   const r = s.getRangeAt(0), doc = edDoc();
@@ -1589,7 +1619,7 @@ function bindFormatting() {
     left: () => edExec("justifyLeft"), center: () => edExec("justifyCenter"), right: () => edExec("justifyRight"), justify: () => edExec("justifyFull"),
     indent: () => edExec("indent"), outdent: () => edExec("outdent"),
     bullets: () => edList(false), numbers: () => edList(true), check: () => edChecklist(),
-    clear: () => edClear(), undo: () => edExec("undo"), redo: () => edExec("redo"),
+    clear: () => edClear(), undo: () => edUndo(), redo: () => edRedo(),
     "ls-1": () => edLineSpacing("1"), "ls-115": () => edLineSpacing("1.15"), "ls-15": () => edLineSpacing("1.5"), "ls-2": () => edLineSpacing("2"),
     upper: () => edCase("upper"), lower: () => edCase("lower"), title: () => edCase("title"),
     "size-up": () => edSetSize(Number($("ed-size").value) + 1), "size-dn": () => edSetSize(Number($("ed-size").value) - 1),
@@ -1617,9 +1647,12 @@ function bindFormatting() {
     if (e.clientX < li.getBoundingClientRect().left + 2) { e.preventDefault(); li.dataset.checked = li.dataset.checked === "1" ? "0" : "1"; doc.dispatchEvent(new Event("input")); }
   });
   // shortcuts (as in Google Docs)
+  doc.addEventListener("beforeinput", (e) => { if (e.inputType === "historyUndo") { e.preventDefault(); edUndo(); } else if (e.inputType === "historyRedo") { e.preventDefault(); edRedo(); } });
   doc.addEventListener("keydown", (e) => {
     const mod = e.metaKey || e.ctrlKey; if (!mod) return;
     const k = e.key.toLowerCase();
+    if (k === "z" && !e.shiftKey) { e.preventDefault(); edUndo(); return; }
+    if ((k === "z" && e.shiftKey) || k === "y") { e.preventDefault(); edRedo(); return; }
     if (k === "\\") { e.preventDefault(); edClear(); }
     else if (e.shiftKey && (e.code === "Digit7")) { e.preventDefault(); edList(true); }
     else if (e.shiftKey && (e.code === "Digit8")) { e.preventDefault(); edList(false); }
