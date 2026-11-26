@@ -324,6 +324,50 @@ main.has-side { padding-left: 262px; }
   .side-nav { display: flex; flex-wrap: wrap; }
   .side-nav button { width: auto; }
 }
+.ed-toolbar { gap: 1px; }
+.ed-toolbar > button { display: inline-flex; align-items: center; gap: 1px; min-width: 30px; height: 30px; justify-content: center; padding: 0 6px; }
+.ed-toolbar > button.on { background: var(--accent-soft); color: var(--accent); }
+.ed-toolbar .ed-txt { font-weight: 600; }
+.ed-toolbar .caret { font-size: 9px; margin-left: 2px; opacity: .7; }
+.ed-size { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; height: 28px; }
+.ed-size button { border: 0; background: none; width: 24px; height: 28px; cursor: pointer; font: inherit; font-size: 15px; color: inherit; }
+.ed-size button:hover { background: var(--bg); }
+.ed-size input { width: 34px; height: 26px; border: 0; border-left: 1px solid var(--line); border-right: 1px solid var(--line); text-align: center; font: inherit; font-size: 13px; padding: 0; background: var(--surface); color: inherit; }
+.ed-a { display: inline-flex; flex-direction: column; align-items: center; font-weight: 700; font-size: 14px; line-height: 1; }
+.ed-bar { display: block; width: 16px; height: 3px; margin-top: 2px; background: currentColor; border-radius: 1px; }
+.ed-drop { position: absolute; z-index: 30; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.14); padding: 6px; }
+.ed-list { display: grid; min-width: 180px; }
+.ed-drop-h { font-size: 12px; color: var(--muted); margin: 2px 4px 6px; }
+.ed-pal { display: grid; grid-template-columns: repeat(10, 18px); gap: 3px; }
+.ed-pal button { width: 18px; height: 18px; border: 1px solid rgba(0,0,0,.15); border-radius: 50%; cursor: pointer; padding: 0; }
+.ed-pal button:hover { transform: scale(1.15); }
+.ed-mi { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; border: 0; background: none; font: inherit; font-size: 13.5px; padding: 7px 10px; border-radius: 6px; cursor: pointer; color: var(--ink); white-space: nowrap; }
+.ed-mi:hover, .ed-mi:focus-within { background: var(--bg); }
+.ed-mi kbd { margin-left: auto; padding-left: 18px; font: inherit; font-size: 12px; color: var(--muted); }
+.ed-mi .arr { margin-left: auto; padding-left: 18px; color: var(--muted); }
+.ed-has { position: relative; }
+.ed-sub { display: none; position: absolute; left: 100%; top: -6px; z-index: 31; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.14); padding: 6px; min-width: 200px; }
+.ed-has:hover > .ed-sub, .ed-has:focus-within > .ed-sub { display: grid; }
+.ed-tbl { gap: 8px; padding: 10px; }
+.ed-tbl label { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 13px; }
+.ed-tbl input { width: 64px; }
+.ed-div { height: 1px; background: var(--line); margin: 5px 4px; }
+.ed-doc ol { margin: 0 0 14px; padding-left: 24px; }
+.ed-doc ul.ed-check { list-style: none; padding-left: 28px; }
+.ed-doc ul.ed-check > li { position: relative; }
+.ed-doc ul.ed-check > li::before { content: ""; position: absolute; left: -24px; top: .35em; width: 14px; height: 14px; border: 1.5px solid var(--muted); border-radius: 3px; cursor: pointer; }
+.ed-doc ul.ed-check > li[data-checked="1"] { text-decoration: line-through; color: var(--muted); }
+.ed-doc ul.ed-check > li[data-checked="1"]::before { background: var(--accent); border-color: var(--accent); content: "✓"; color: #fff; font-size: 11px; line-height: 14px; text-align: center; }
+.ed-doc table.ed-table, .ed-doc table { border-collapse: collapse; width: 100%; margin: 0 0 14px; }
+.ed-doc td, .ed-doc th { border: 1px solid var(--line); padding: 6px 8px; vertical-align: top; min-width: 40px; }
+.ed-doc hr { border: 0; border-top: 1px solid var(--line); margin: 18px 0; }
+.ed-doc blockquote { margin: 0 0 14px 40px; }
+.side-top { display: flex; justify-content: space-between; align-items: center; }
+.side-x { border: 0; background: none; cursor: pointer; font-size: 15px; color: var(--muted); padding: 2px 8px; border-radius: 6px; }
+.side-x:hover { background: var(--bg); color: var(--ink); }
+main.has-side.side-off { padding-left: 46px; }
+main.side-off .side { display: none; }
+.side-open { position: fixed; z-index: 10; left: 0; top: calc(var(--ed-top, 112px) + 18px); writing-mode: vertical-rl; transform: rotate(180deg); border: 1px solid var(--line); border-right: 0; border-radius: 8px 0 0 8px; background: var(--surface); padding: 12px 7px; font: inherit; font-size: 13px; font-weight: 600; color: var(--accent); cursor: pointer; box-shadow: 0 2px 8px rgba(0,0,0,.08); }
 .fixbtn { margin-top: 8px; }
 .fixbtn.done { color: var(--good); border-color: var(--good); }
 </style>
@@ -353,6 +397,7 @@ main.has-side { padding-left: 262px; }
 
 <main>
   <aside id="side" class="side" hidden></aside>
+  <button type="button" id="side-open" class="side-open" hidden title="Show the sections menu">Sections »</button>
   <div class="notice" id="page-notice" hidden></div>
   <div class="notice warn" id="settings-cta" hidden><p>Add your Moz API token, Claude API key, model and site domain to start.</p><a class="btn primary" href="#settings">Open Settings</a></div>
 
@@ -459,18 +504,63 @@ main.has-side { padding-left: 262px; }
       </div>
       <div class="panel ed-panel">
         <div class="ed-toolbar" id="ed-toolbar" role="toolbar" aria-label="Formatting">
+          <button type="button" class="ed-txt" id="ed-fmt-btn" title="Format" aria-haspopup="true">Format <span class="caret">▾</span></button>
+          <span class="ed-sep"></span>
+          <button type="button" data-act="undo" title="Undo (Ctrl+Z)"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 7H5V3M5.5 7.5A8 8 0 1 1 4 13"/></svg></button>
+          <button type="button" data-act="redo" title="Redo (Ctrl+Y)"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 7h4V3M18.5 7.5A8 8 0 1 0 20 13"/></svg></button>
+          <span class="ed-sep"></span>
           <select id="ed-style" class="ed-style" aria-label="Text style" title="Text style of the line your cursor is on"><option value="p">Normal text</option><option value="h1">Title (H1)</option><option value="h2">Heading 2</option><option value="h3">Heading 3</option><option value="h4">Heading 4</option><option value="h5">Heading 5</option></select>
           <span class="ed-sep"></span>
-          <button type="button" data-cmd="bold" title="Bold"><b>B</b></button>
-          <button type="button" data-cmd="italic" title="Italic"><i>I</i></button>
-          <button type="button" data-cmd="insertUnorderedList" title="Bulleted list">• List</button>
-          <button type="button" id="ed-link" title="Link the selected words">Link</button>
-          <button type="button" data-cmd="unlink" title="Remove link">Unlink</button>
+          <span class="ed-size"><button type="button" data-act="size-dn" title="Decrease font size (Ctrl+Shift+,)">−</button><input id="ed-size" type="text" inputmode="numeric" value="12" aria-label="Font size" title="Font size"><button type="button" data-act="size-up" title="Increase font size (Ctrl+Shift+.)">+</button></span>
           <span class="ed-sep"></span>
-          <button type="button" data-cmd="undo" title="Undo">Undo</button>
-          <button type="button" data-cmd="redo" title="Redo">Redo</button>
+          <button type="button" id="ed-b" data-act="bold" title="Bold (Ctrl+B)"><b>B</b></button>
+          <button type="button" id="ed-i" data-act="italic" title="Italic (Ctrl+I)"><i style="font-family:Georgia,serif">I</i></button>
+          <button type="button" id="ed-u" data-act="underline" title="Underline (Ctrl+U)"><u>U</u></button>
+          <button type="button" id="ed-color" title="Text colour"><span class="ed-a">A<span id="ed-color-bar" class="ed-bar"></span></span></button>
+          <button type="button" id="ed-mark" title="Highlight colour"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 4 6 6-8.5 8.5H7.5v-4L14 4ZM6 21h8"/></svg></button>
+          <button type="button" id="ed-link" title="Insert link (Ctrl+K)"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/></svg></button>
+          <span class="ed-sep"></span>
+          <button type="button" id="ed-align" title="Align"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 10h10M4 14h16M4 18h10"/>', center: '<path d="M4 6h16M7 10h10M4 14h16M7 18h10"/></svg><span class="caret">▾</span></button>
+          <button type="button" id="ed-spacing" title="Line &amp; paragraph spacing"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 6h9M11 12h9M11 18h9M5 4v16M3 6l2-2 2 2M3 18l2 2 2-2"/></svg><span class="caret">▾</span></button>
+          <button type="button" data-act="check" title="Checklist (Ctrl+Shift+9)"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17M11 6h9M11 12h9M11 18h9"/></svg></button>
+          <button type="button" data-act="bullets" title="Bulleted list (Ctrl+Shift+8)"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="6" r="1.3"/><circle cx="5" cy="12" r="1.3"/><circle cx="5" cy="18" r="1.3"/><path d="M10 6h10M10 12h10M10 18h10"/></svg></button>
+          <button type="button" data-act="numbers" title="Numbered list (Ctrl+Shift+7)"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h1.5v4M4 9h3M4 13.5c0-1 2.8-1 2.8.4 0 .9-2.8 2.1-2.8 2.1h3M10 6h10M10 12h10M10 18h10"/></svg></button>
+          <button type="button" data-act="outdent" title="Decrease indent"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M11 10h9M11 14h9M4 18h16M8 9.5 5 12l3 2.5"/></svg></button>
+          <button type="button" data-act="indent" title="Increase indent"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M11 10h9M11 14h9M4 18h16M5 9.5 8 12l-3 2.5"/></svg></button>
+          <button type="button" data-act="clear" title="Clear formatting (Ctrl+\)"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 5h12M12 5l-3 14M4 4l16 16"/></svg></button>
+          <div class="ed-drop" id="ed-color-menu" hidden></div>
+          <div class="ed-drop" id="ed-mark-menu" hidden></div>
+          <div class="ed-drop ed-list" id="ed-align-menu" hidden><button type="button" class="ed-mi" data-act="left"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 10h10M4 14h16M4 18h10"/>', center: '<path d="M4 6h16M7 10h10M4 14h16M7 18h10"/></svg> Left</button><button type="button" class="ed-mi" data-act="center"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M7 10h10M4 14h16M7 18h10"/></svg> Center</button><button type="button" class="ed-mi" data-act="right"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M10 10h10M4 14h16M10 18h10"/>', justify: '<path d="M4 6h16M4 10h16M4 14h16M4 18h16"/></svg> Right</button><button type="button" class="ed-mi" data-act="justify"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 10h16M4 14h16M4 18h16"/></svg> Justified</button></div>
+          <div class="ed-drop ed-list" id="ed-spacing-menu" hidden><button type="button" class="ed-mi" data-act="ls-1">Single</button><button type="button" class="ed-mi" data-act="ls-115">1.15</button><button type="button" class="ed-mi" data-act="ls-15">1.5</button><button type="button" class="ed-mi" data-act="ls-2">Double</button></div>
+          <div class="ed-drop ed-list ed-fmt" id="ed-fmt-menu" hidden>
+            <div class="ed-mi ed-has" tabindex="0"><b>B</b> Text<span class="arr">▸</span><div class="ed-sub ed-list">
+              <button type="button" class="ed-mi" data-act="bold">Bold<kbd>Ctrl+B</kbd></button><button type="button" class="ed-mi" data-act="italic">Italic<kbd>Ctrl+I</kbd></button><button type="button" class="ed-mi" data-act="underline">Underline<kbd>Ctrl+U</kbd></button><button type="button" class="ed-mi" data-act="strike">Strikethrough<kbd>Ctrl+Shift+X</kbd></button><button type="button" class="ed-mi" data-act="sup">Superscript<kbd>Ctrl+.</kbd></button><button type="button" class="ed-mi" data-act="sub">Subscript<kbd>Ctrl+,</kbd></button>
+              <div class="ed-div"></div><button type="button" class="ed-mi" data-act="size-up">Increase font size<kbd>Ctrl+Shift+.</kbd></button><button type="button" class="ed-mi" data-act="size-dn">Decrease font size<kbd>Ctrl+Shift+,</kbd></button>
+              <div class="ed-div"></div><button type="button" class="ed-mi" data-act="lower">lowercase</button><button type="button" class="ed-mi" data-act="upper">UPPERCASE</button><button type="button" class="ed-mi" data-act="title">Title Case</button>
+            </div></div>
+            <div class="ed-mi ed-has" tabindex="0"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 10h16M4 14h16M4 18h16"/></svg> Paragraph styles<span class="arr">▸</span><div class="ed-sub ed-list">
+              <button type="button" class="ed-mi" data-act="p-p">Normal text<kbd>Ctrl+Alt+0</kbd></button><button type="button" class="ed-mi" data-act="p-h1">Title (H1)<kbd>Ctrl+Alt+1</kbd></button><button type="button" class="ed-mi" data-act="p-h2">Heading 2<kbd>Ctrl+Alt+2</kbd></button><button type="button" class="ed-mi" data-act="p-h3">Heading 3<kbd>Ctrl+Alt+3</kbd></button><button type="button" class="ed-mi" data-act="p-h4">Heading 4<kbd>Ctrl+Alt+4</kbd></button><button type="button" class="ed-mi" data-act="p-h5">Heading 5<kbd>Ctrl+Alt+5</kbd></button>
+            </div></div>
+            <div class="ed-mi ed-has" tabindex="0"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M11 10h9M11 14h9M4 18h16M5 9.5 8 12l-3 2.5"/></svg> Align &amp; indent<span class="arr">▸</span><div class="ed-sub ed-list">
+              <button type="button" class="ed-mi" data-act="left">Left</button><button type="button" class="ed-mi" data-act="center">Center</button><button type="button" class="ed-mi" data-act="right">Right</button><button type="button" class="ed-mi" data-act="justify">Justified</button><div class="ed-div"></div><button type="button" class="ed-mi" data-act="indent">Increase indent</button><button type="button" class="ed-mi" data-act="outdent">Decrease indent</button>
+            </div></div>
+            <div class="ed-mi ed-has" tabindex="0"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 6h9M11 12h9M11 18h9M5 4v16M3 6l2-2 2 2M3 18l2 2 2-2"/></svg> Line &amp; paragraph spacing<span class="arr">▸</span><div class="ed-sub ed-list">
+              <button type="button" class="ed-mi" data-act="ls-1">Single</button><button type="button" class="ed-mi" data-act="ls-115">1.15</button><button type="button" class="ed-mi" data-act="ls-15">1.5</button><button type="button" class="ed-mi" data-act="ls-2">Double</button>
+            </div></div>
+            <div class="ed-mi ed-has" tabindex="0"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="6" r="1.3"/><circle cx="5" cy="12" r="1.3"/><circle cx="5" cy="18" r="1.3"/><path d="M10 6h10M10 12h10M10 18h10"/></svg> Bullets &amp; numbering<span class="arr">▸</span><div class="ed-sub ed-list">
+              <button type="button" class="ed-mi" data-act="bullets">Bulleted list<kbd>Ctrl+Shift+8</kbd></button><button type="button" class="ed-mi" data-act="numbers">Numbered list<kbd>Ctrl+Shift+7</kbd></button><button type="button" class="ed-mi" data-act="check">Checklist<kbd>Ctrl+Shift+9</kbd></button>
+            </div></div>
+            <div class="ed-div"></div>
+            <div class="ed-mi ed-has" tabindex="0">▦ Table<span class="arr">▸</span><div class="ed-sub ed-tbl">
+              <label>Rows <input id="ed-tbl-r" type="number" min="1" max="20" value="3"></label><label>Columns <input id="ed-tbl-c" type="number" min="1" max="8" value="3"></label><button type="button" class="btn small primary" id="ed-tbl-go">Insert table</button>
+            </div></div>
+            <button type="button" class="ed-mi" data-act="img">▣ Image placeholder</button>
+            <button type="button" class="ed-mi" data-act="hr">― Horizontal line</button>
+            <div class="ed-div"></div>
+            <button type="button" class="ed-mi" data-act="clear"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 5h12M12 5l-3 14M4 4l16 16"/></svg> Clear formatting<kbd>Ctrl+\</kbd></button>
+          </div>
         </div>
-        <div class="ed-linkbar row" id="ed-linkbar" hidden><input id="ed-link-url" type="url" placeholder="https://"><button class="btn small primary" type="button" id="ed-link-ok">Add link</button><button class="btn small" type="button" id="ed-link-cancel">Cancel</button></div>
+        <div class="ed-linkbar row" id="ed-linkbar" hidden><input id="ed-link-url" type="url" placeholder="https://"><button class="btn small primary" type="button" id="ed-link-ok">Add link</button><button class="btn small" type="button" id="ed-unlink">Remove link</button><button class="btn small" type="button" id="ed-link-cancel">Cancel</button></div>
         <div class="ed-body">
           <nav class="ed-toc" aria-label="Outline"><div class="ed-toc-h">Outline</div><div id="ed-toc-list"></div></nav>
           <div id="ed-doc" class="ed-doc" contenteditable="true" spellcheck="true" aria-label="Draft editor"></div>

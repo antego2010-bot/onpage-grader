@@ -1051,7 +1051,8 @@ function renderFeedback(R, keepSection) {
   ${hasF ? `<div data-s="refresh" class="stack">${refreshPanel(R)}${foot("refresh")}</div>` : ""}
   ${GROUPS.map(g => `<div data-s="${g.id}" class="stack">${groupPanel(g, R, work, opps)}${foot(g.id)}</div>${g.id === "reading" ? `<div data-s="graphics" class="stack">${graphicsPanel(R)}${foot("graphics")}</div>` : ""}`).join("")}`;
   document.querySelector("main").classList.add("has-side"); $("side").hidden = false;
-  $("side").innerHTML = `<div class="side-h">Feedback sections</div><div class="side-t" title="${esc(R.title)}">${esc(clip(R.title, 80))}</div><nav class="side-nav" aria-label="Feedback sections">${secs.map(s => `<button type="button" data-sec="${s.id}" aria-current="false"><span>${esc(s.label)}</span>${s.badge ? `<span class="b${s.hi ? " hi" : ""}" title="${s.badge} items${s.hi ? `, ${s.hi} high priority` : ""}">${s.badge}</span>` : ""}</button>`).join("")}<button type="button" class="all" data-sec="all" aria-current="false">Show everything</button></nav><p class="side-note">Blue badges: sections with high-priority fixes.</p>`;
+  $("side").innerHTML = `<div class="side-top"><div class="side-h">Feedback sections</div><button type="button" class="side-x" id="side-hide" title="Hide this menu">«</button></div><div class="side-t" title="${esc(R.title)}">${esc(clip(R.title, 80))}</div><nav class="side-nav" aria-label="Feedback sections">${secs.map(s => `<button type="button" data-sec="${s.id}" aria-current="false"><span>${esc(s.label)}</span>${s.badge ? `<span class="b${s.hi ? " hi" : ""}" title="${s.badge} items${s.hi ? `, ${s.hi} high priority` : ""}">${s.badge}</span>` : ""}</button>`).join("")}<button type="button" class="all" data-sec="all" aria-current="false">Show everything</button></nav><p class="side-note">Blue badges: sections with high-priority fixes.</p>`;
+  $("side-hide").onclick = () => sideSet(true); sideApply();
   const show = (id) => {
     S.fbSection = id;
     $("side").querySelectorAll("[data-sec]").forEach(b => b.setAttribute("aria-current", b.dataset.sec === id ? "true" : "false"));
@@ -1379,73 +1380,7 @@ function edResolveIn(root, cid, accept) {
 function edResolve(cid, accept) { edResolveIn(edDoc(), cid, accept); }
 function edResolveAll(accept) { edChanges().forEach(c => edResolve(c, accept)); }
 
-// ---- export: .docx (fixes as tracked changes, or clean) built in the browser
-function edParas(root) {
-  const out = [];
-  const inline = (node, st, segs) => {
-    node.childNodes.forEach(c => {
-      if (c.nodeType === 3) { if (c.nodeValue) segs.push({ ...st, t: c.nodeValue.replace(/\s+/g, " ") }); return; }
-      if (c.nodeType !== 1) return;
-      const tag = c.tagName, s2 = { ...st };
-      if (tag === "BR") { segs.push({ ...st, br: true }); return; }
-      if (tag === "STRONG" || tag === "B") s2.b = true;
-      if (tag === "EM" || tag === "I") s2.i = true;
-      if (tag === "U") s2.u = true;
-      if (tag === "S" || tag === "STRIKE") s2.s = true;
-      if (tag === "A" && /^https?:/i.test(c.getAttribute("href") || "")) s2.href = c.getAttribute("href");
-      if (tag === "DEL") s2.chg = "del";
-      if (tag === "INS") s2.chg = "ins";
-      if (c.classList && c.classList.contains("ed-img")) s2.i = true;
-      inline(c, s2, segs);
-    });
-    return segs;
-  };
-  const BLOCK = /^(P|H1|H2|H3|H4|H5|H6|LI|DIV|BLOCKQUOTE|UL|OL|TABLE|TBODY|TR|TD|TH|SECTION)$/;
-  const walk = (el, list) => {
-    [...el.childNodes].forEach(c => {
-      if (c.nodeType === 3) { if (c.nodeValue.trim()) out.push({ style: "", segs: [{ t: c.nodeValue }] }); return; }
-      if (c.nodeType !== 1) return;
-      const tag = c.tagName;
-      if (tag === "UL" || tag === "OL") { walk(c, true); return; }
-      const hasBlock = [...c.children].some(k => BLOCK.test(k.tagName));
-      if (hasBlock && tag !== "LI") { walk(c, list); return; }
-      const style = /^H[1-5]$/.test(tag) ? "Heading" + tag[1] : "";
-      const segs = inline(c, { i: c.classList.contains("ed-img") }, []);
-      if (segs.some(s => s.t && s.t.trim()) || segs.some(s => s.br)) out.push({ style, list: tag === "LI" || list && tag !== "P", segs });
-      if (hasBlock && tag === "LI") [...c.children].filter(k => /^(UL|OL)$/.test(k.tagName)).forEach(k => walk(k, true));
-    });
-  };
-  walk(root, false);
-  return out;
-}
 const xmlEsc = (s) => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "");
-function edDocx(root, track) {
-  const paras = edParas(root), rels = [], date = new Date().toISOString().replace(/\.\d+Z$/, "Z");
-  let id = 1; const AUTH = "On-page grader";
-  const body = paras.map(p => {
-    const runs = p.segs.map(sg => {
-      if (!track && sg.chg === "del") return "";
-      const rpr = (sg.href ? '<w:rStyle w:val="Hyperlink"/>' : "") + (sg.b ? "<w:b/>" : "") + (sg.i ? "<w:i/>" : "") + (sg.s ? "<w:strike/>" : "") + (sg.u ? '<w:u w:val="single"/>' : "");
-      const content = sg.br ? "<w:br/>" : `<w:${track && sg.chg === "del" ? "delText" : "t"} xml:space="preserve">${xmlEsc(sg.t)}</w:${track && sg.chg === "del" ? "delText" : "t"}>`;
-      let x = `<w:r>${rpr ? `<w:rPr>${rpr}</w:rPr>` : ""}${content}</w:r>`;
-      if (track && sg.chg) x = `<w:${sg.chg} w:id="${id++}" w:author="${AUTH}" w:date="${date}">${x}</w:${sg.chg}>`;
-      if (sg.href) { rels.push(sg.href); x = `<w:hyperlink r:id="rIdL${rels.length}" w:history="1">${x}</w:hyperlink>`; }
-      return x;
-    }).join("");
-    const ppr = (p.style ? `<w:pStyle w:val="${p.style}"/>` : "") + (p.list ? '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>' : "");
-    return `<w:p>${ppr ? `<w:pPr>${ppr}</w:pPr>` : ""}${runs}</w:p>`;
-  }).join("");
-  const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
-  const files = {
-    "[Content_Types].xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/></Types>`,
-    "_rels/.rels": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`,
-    "word/_rels/document.xml.rels": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdS" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rIdN" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>${rels.map((h, i) => `<Relationship Id="rIdL${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${xmlEsc(h)}" TargetMode="External"/>`).join("")}</Relationships>`,
-    "word/document.xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${W}><w:body>${body}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>`,
-    "word/styles.xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles ${W}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:sz w:val="22"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="160" w:line="276" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>${[1, 2, 3, 4, 5].map(n => `<w:style w:type="paragraph" w:styleId="Heading${n}"><w:name w:val="heading ${n}"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="${[0, 360, 280, 240, 200, 180][n]}" w:after="120"/><w:outlineLvl w:val="${n - 1}"/></w:pPr><w:rPr><w:b/><w:sz w:val="${[0, 40, 32, 28, 24, 22][n]}"/></w:rPr></w:style>`).join("")}<w:style w:type="character" w:styleId="Hyperlink"><w:name w:val="Hyperlink"/><w:rPr><w:color w:val="1155CC"/><w:u w:val="single"/></w:rPr></w:style></w:styles>`,
-    "word/numbering.xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:numbering ${W}><w:abstractNum w:abstractNumId="0"><w:multiLevelType w:val="hybridMultilevel"/><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="bullet"/><w:lvlText w:val="•"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>`,
-  };
-  return edZip(files);
-}
 const CRC_T = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
 function crc32(u8) { let c = 0xFFFFFFFF; for (let i = 0; i < u8.length; i++) c = CRC_T[(c ^ u8[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
 function edZip(files) {
@@ -1542,7 +1477,288 @@ function bindEditor() {
   $("ed-docx").onclick = () => edDownload(edDocx(edDoc(), true), edFileName(""));
   $("ed-docx-clean").onclick = () => edDownload(edDocx(edCleanClone(), false), edFileName("-clean"));
   $("ed-gdoc").onclick = edGoogleDoc;
+  $("ed-unlink").onmousedown = (e) => { e.preventDefault(); $("ed-linkbar").hidden = true; if (ED.range) ED.lastRange = ED.range; edExec("unlink"); };
+  bindFormatting();
 }
+
+// ---- Google Docs-style formatting (toolbar + Format menu)
+const ED_ICON = {
+  undo: '<path d="M9 7H5V3M5.5 7.5A8 8 0 1 1 4 13"/>',
+  redo: '<path d="M15 7h4V3M18.5 7.5A8 8 0 1 0 20 13"/>',
+  color: '<path d="M7 16 12 4l5 12M8.6 12h6.8"/>',
+  mark: '<path d="m14 4 6 6-8.5 8.5H7.5v-4L14 4ZM6 21h8"/>',
+  link: '<path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/>',
+  left: '<path d="M4 6h16M4 10h10M4 14h16M4 18h10"/>', center: '<path d="M4 6h16M7 10h10M4 14h16M7 18h10"/>',
+  right: '<path d="M4 6h16M10 10h10M4 14h16M10 18h10"/>', justify: '<path d="M4 6h16M4 10h16M4 14h16M4 18h16"/>',
+  spacing: '<path d="M11 6h9M11 12h9M11 18h9M5 4v16M3 6l2-2 2 2M3 18l2 2 2-2"/>',
+  check: '<path d="m4 6 1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17M11 6h9M11 12h9M11 18h9"/>',
+  bullets: '<circle cx="5" cy="6" r="1.3"/><circle cx="5" cy="12" r="1.3"/><circle cx="5" cy="18" r="1.3"/><path d="M10 6h10M10 12h10M10 18h10"/>',
+  numbers: '<path d="M4 5h1.5v4M4 9h3M4 13.5c0-1 2.8-1 2.8.4 0 .9-2.8 2.1-2.8 2.1h3M10 6h10M10 12h10M10 18h10"/>',
+  outdent: '<path d="M4 6h16M11 10h9M11 14h9M4 18h16M8 9.5 5 12l3 2.5"/>',
+  indent: '<path d="M4 6h16M11 10h9M11 14h9M4 18h16M5 9.5 8 12l-3 2.5"/>',
+  clear: '<path d="M6 5h12M12 5l-3 14M4 4l16 16"/>',
+};
+const edIcon = (k) => `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ED_ICON[k]}</svg>`;
+const ED_COLORS = ["#000000", "#434343", "#666666", "#999999", "#b7b7b7", "#ffffff", "#980000", "#ff0000", "#ff9900", "#ffff00", "#00ff00", "#00ffff", "#4a86e8", "#0000ff", "#9900ff", "#ff00ff", "#e6b8af", "#f4cccc", "#fce5cd", "#fff2cc", "#d9ead3", "#d0e0e3", "#c9daf8", "#cfe2f3", "#d9d2e9", "#ead1dc", "#cc4125", "#e06666", "#f6b26b", "#ffd966", "#93c47d", "#76a5af", "#6d9eeb", "#6fa8dc", "#8e7cc3", "#c27ba0", "#a61c00", "#cc0000", "#e69138", "#f1c232", "#6aa84f", "#45818e", "#3c78d8", "#3d85c6", "#674ea7", "#a64d79"];
+function edRestore() { const d = edDoc(); d.focus(); if (ED.lastRange) { const s = window.getSelection(); s.removeAllRanges(); s.addRange(ED.lastRange); } }
+function edKeepRange() { const s = window.getSelection(); if (s.rangeCount && edDoc().contains(s.anchorNode)) ED.lastRange = s.getRangeAt(0).cloneRange(); }
+function edExec(cmd, val, css) { edRestore(); document.execCommand("styleWithCSS", false, !!css); document.execCommand(cmd, false, val); document.execCommand("styleWithCSS", false, false); edKeepRange(); edDoc().dispatchEvent(new Event("input")); edSyncStyle(); }
+function edSelBlocks() {
+  const s = window.getSelection(); if (!s.rangeCount) return [];
+  const r = s.getRangeAt(0), doc = edDoc();
+  const all = [...doc.querySelectorAll("p,h1,h2,h3,h4,h5,li,blockquote,div,td,th")].filter(el => el !== doc && ![...el.children].some(k => /^(P|H\d|LI|DIV|BLOCKQUOTE|UL|OL|TABLE)$/.test(k.tagName)));
+  const hit = all.filter(el => r.intersectsNode(el));
+  if (hit.length) return hit;
+  let n = r.startContainer; if (n.nodeType === 3) n = n.parentElement; const b = n && n.closest("p,h1,h2,h3,h4,h5,li,blockquote,td,th"); return b && doc.contains(b) ? [b] : [];
+}
+function edSetSize(pt) {
+  pt = Math.max(6, Math.min(96, Math.round(Number(pt) || 12)));
+  edRestore();
+  const s = window.getSelection();
+  if (!s.rangeCount || s.isCollapsed) { toast("Select the text to resize first."); $("ed-size").value = pt; return; }
+  document.execCommand("styleWithCSS", false, false); document.execCommand("fontSize", false, "7");
+  edDoc().querySelectorAll('font[size="7"]').forEach(f => { const sp = document.createElement("span"); sp.style.fontSize = pt + "pt"; while (f.firstChild) sp.appendChild(f.firstChild); f.replaceWith(sp); });
+  edKeepRange(); $("ed-size").value = pt; edDoc().dispatchEvent(new Event("input"));
+}
+function edLineSpacing(v) { edRestore(); edSelBlocks().forEach(b => { b.style.lineHeight = v; }); edDoc().dispatchEvent(new Event("input")); }
+function edCase(kind) {
+  edRestore(); const s = window.getSelection(); if (!s.rangeCount || s.isCollapsed) { toast("Select the text first."); return; }
+  const t = s.toString();
+  const out = kind === "upper" ? t.toUpperCase() : kind === "lower" ? t.toLowerCase() : t.toLowerCase().replace(/(^|[\s(“"'‘-])(\p{L})/gu, (m, a, b) => a + b.toUpperCase());
+  document.execCommand("insertText", false, out); edDoc().dispatchEvent(new Event("input"));
+}
+function edChecklist() {
+  edRestore();
+  const inCheck = edSelBlocks().some(b => b.closest("ul.ed-check"));
+  if (inCheck) { document.execCommand("insertUnorderedList"); }
+  else {
+    const inList = edSelBlocks().find(b => b.closest("ul,ol"));
+    if (!inList || inList.closest("ol")) document.execCommand("insertUnorderedList");
+    edSelBlocks().forEach(b => { const ul = b.closest("ul"); if (ul && edDoc().contains(ul)) ul.classList.add("ed-check"); });
+  }
+  edKeepRange(); edDoc().dispatchEvent(new Event("input"));
+}
+function edList(ordered) {
+  edRestore();
+  edSelBlocks().forEach(b => { const ul = b.closest("ul.ed-check"); if (ul && !ordered) ul.classList.remove("ed-check"); });
+  document.execCommand(ordered ? "insertOrderedList" : "insertUnorderedList");
+  edKeepRange(); edDoc().dispatchEvent(new Event("input"));
+}
+function edClear() {
+  edRestore(); document.execCommand("removeFormat");
+  edSelBlocks().forEach(b => { b.removeAttribute("style"); b.querySelectorAll("[style]").forEach(x => { if (!x.closest("del,ins")) x.removeAttribute("style"); }); });
+  edKeepRange(); edDoc().dispatchEvent(new Event("input"));
+}
+function edInsertTable(rows, cols) {
+  rows = Math.max(1, Math.min(20, rows | 0)); cols = Math.max(1, Math.min(8, cols | 0));
+  const tr = "<tr>" + "<td><br></td>".repeat(cols) + "</tr>";
+  edExec("insertHTML", `<table class="ed-table"><tbody>${tr.repeat(rows)}</tbody></table><p><br></p>`);
+}
+function edCloseMenus(except) { document.querySelectorAll(".ed-drop").forEach(m => { if (m !== except) m.hidden = true; }); }
+function edToggleMenu(id, btn) {
+  const m = $(id); const open = m.hidden; edCloseMenus(); if (!open) return;
+  const tb = $("ed-toolbar").getBoundingClientRect(), r = btn.getBoundingClientRect();
+  m.hidden = false; m.style.top = (r.bottom - tb.top + 4) + "px"; m.style.left = Math.max(4, Math.min(r.left - tb.left, tb.width - m.offsetWidth - 4)) + "px";
+}
+function edSyncFormat() {
+  const s = window.getSelection(); if (!s.rangeCount || !edDoc().contains(s.anchorNode)) return;
+  let n = s.anchorNode; if (n.nodeType === 3) n = n.parentElement;
+  const px = parseFloat(getComputedStyle(n).fontSize) || 16; if (document.activeElement !== $("ed-size")) $("ed-size").value = Math.round(px * 0.75);
+  const on = (c) => { try { return document.queryCommandState(c); } catch (e) { return false; } };
+  [["bold", "ed-b"], ["italic", "ed-i"], ["underline", "ed-u"]].forEach(([c, id]) => $(id).classList.toggle("on", on(c)));
+  const blk = n.closest("p,h1,h2,h3,h4,h5,li,td,th,div"); const al = blk ? getComputedStyle(blk).textAlign : "left";
+  $("ed-align").innerHTML = edIcon(al === "center" ? "center" : al === "right" || al === "end" ? "right" : al === "justify" ? "justify" : "left") + '<span class="caret">▾</span>';
+  const c = getComputedStyle(n).color; $("ed-color-bar").style.background = c;
+}
+function bindFormatting() {
+  const doc = edDoc();
+  // palettes
+  const pal = (kind) => `<div class="ed-pal">${ED_COLORS.map(c => `<button type="button" data-${kind}="${c}" style="background:${c}" title="${c}"></button>`).join("")}</div>`;
+  $("ed-color-menu").innerHTML = '<div class="ed-drop-h">Text colour</div>' + pal("fg");
+  $("ed-mark-menu").innerHTML = '<div class="ed-drop-h">Highlight colour</div><button type="button" class="ed-mi" data-bg="transparent">✕ None</button>' + pal("bg");
+  document.querySelectorAll("#ed-toolbar [data-fg]").forEach(b => b.onmousedown = (e) => { e.preventDefault(); edExec("foreColor", b.dataset.fg, true); edCloseMenus(); });
+  document.querySelectorAll("#ed-toolbar [data-bg]").forEach(b => b.onmousedown = (e) => { e.preventDefault(); edExec("hiliteColor", b.dataset.bg, true); edCloseMenus(); });
+  // dropdown openers
+  [["ed-color", "ed-color-menu"], ["ed-mark", "ed-mark-menu"], ["ed-align", "ed-align-menu"], ["ed-spacing", "ed-spacing-menu"], ["ed-fmt-btn", "ed-fmt-menu"]].forEach(([b, m]) => {
+    $(b).onmousedown = (e) => { e.preventDefault(); edKeepRange(); edToggleMenu(m, $(b)); };
+  });
+  // generic actions: data-act on any toolbar/menu button
+  const ACT = {
+    bold: () => edExec("bold"), italic: () => edExec("italic"), underline: () => edExec("underline"),
+    strike: () => edExec("strikeThrough"), sup: () => edExec("superscript"), sub: () => edExec("subscript"),
+    left: () => edExec("justifyLeft"), center: () => edExec("justifyCenter"), right: () => edExec("justifyRight"), justify: () => edExec("justifyFull"),
+    indent: () => edExec("indent"), outdent: () => edExec("outdent"),
+    bullets: () => edList(false), numbers: () => edList(true), check: () => edChecklist(),
+    clear: () => edClear(), undo: () => edExec("undo"), redo: () => edExec("redo"),
+    "ls-1": () => edLineSpacing("1"), "ls-115": () => edLineSpacing("1.15"), "ls-15": () => edLineSpacing("1.5"), "ls-2": () => edLineSpacing("2"),
+    upper: () => edCase("upper"), lower: () => edCase("lower"), title: () => edCase("title"),
+    "size-up": () => edSetSize(Number($("ed-size").value) + 1), "size-dn": () => edSetSize(Number($("ed-size").value) - 1),
+    hr: () => edExec("insertHorizontalRule"),
+    img: () => edExec("insertHTML", '<p class="ed-img">[Image: describe the image and its alt text]</p>'),
+    table: () => { const r = Number($("ed-tbl-r").value), c = Number($("ed-tbl-c").value); edInsertTable(r, c); },
+    "p-p": () => edExec("formatBlock", "<p>"), "p-h1": () => edExec("formatBlock", "<h1>"), "p-h2": () => edExec("formatBlock", "<h2>"), "p-h3": () => edExec("formatBlock", "<h3>"), "p-h4": () => edExec("formatBlock", "<h4>"), "p-h5": () => edExec("formatBlock", "<h5>"),
+    link: () => $("ed-link").dispatchEvent(new MouseEvent("mousedown", { bubbles: true })),
+  };
+  document.querySelectorAll("#ed-toolbar [data-act]").forEach(b => b.onmousedown = (e) => {
+    if (e.target.closest("input")) return;
+    e.preventDefault(); const f = ACT[b.dataset.act]; if (!f) return;
+    if (!b.closest(".ed-sub") || b.dataset.act !== "table") edCloseMenus();
+    f(); edToc();
+  });
+  $("ed-tbl-go").onmousedown = (e) => { e.preventDefault(); edCloseMenus(); ACT.table(); };
+  // font size box
+  $("ed-size").addEventListener("mousedown", edKeepRange);
+  $("ed-size").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); edSetSize($("ed-size").value); } });
+  $("ed-size").addEventListener("change", () => edSetSize($("ed-size").value));
+  // checklist ticks
+  doc.addEventListener("mouseup", edKeepRange); doc.addEventListener("keyup", edKeepRange);
+  doc.addEventListener("mousedown", (e) => {
+    const li = e.target.closest("ul.ed-check > li"); if (!li) return;
+    if (e.clientX < li.getBoundingClientRect().left + 2) { e.preventDefault(); li.dataset.checked = li.dataset.checked === "1" ? "0" : "1"; doc.dispatchEvent(new Event("input")); }
+  });
+  // shortcuts (as in Google Docs)
+  doc.addEventListener("keydown", (e) => {
+    const mod = e.metaKey || e.ctrlKey; if (!mod) return;
+    const k = e.key.toLowerCase();
+    if (k === "\\") { e.preventDefault(); edClear(); }
+    else if (e.shiftKey && (e.code === "Digit7")) { e.preventDefault(); edList(true); }
+    else if (e.shiftKey && (e.code === "Digit8")) { e.preventDefault(); edList(false); }
+    else if (e.shiftKey && (e.code === "Digit9")) { e.preventDefault(); edChecklist(); }
+    else if (e.altKey && /^Digit[0-5]$/.test(e.code)) { e.preventDefault(); const n = e.code.slice(-1); edExec("formatBlock", n === "0" ? "<p>" : "<h" + n + ">"); edToc(); }
+    else if (k === "k") { e.preventDefault(); ACT.link(); }
+    else if (e.shiftKey && k === "x") { e.preventDefault(); edExec("strikeThrough"); }
+    else if (k === "." && !e.shiftKey) { e.preventDefault(); edExec("superscript"); }
+    else if (k === ",") { e.preventDefault(); edExec("subscript"); }
+    else if (e.shiftKey && (k === ">" || k === ".")) { e.preventDefault(); ACT["size-up"](); }
+    else if (e.shiftKey && (k === "<" || k === ",")) { e.preventDefault(); ACT["size-dn"](); }
+  });
+  document.addEventListener("mousedown", (e) => { if (!e.target.closest(".ed-drop") && !e.target.closest("#ed-toolbar")) edCloseMenus(); });
+  document.addEventListener("selectionchange", () => { if (!$("view-editor").hidden) { edKeepRange(); edSyncFormat(); } });
+}
+
+// ---- export: .docx built from the editor, keeping formatting (fixes as tracked changes, or clean)
+const edHex = (c) => { if (!c) return ""; c = String(c).trim(); if (/^#?[0-9a-f]{6}$/i.test(c)) return c.replace("#", "").toUpperCase(); if (/^#[0-9a-f]{3}$/i.test(c)) return c.slice(1).split("").map(x => x + x).join("").toUpperCase(); const m = c.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?/); if (!m || m[4] === "0") return ""; return [m[1], m[2], m[3]].map(x => Number(x).toString(16).padStart(2, "0")).join("").toUpperCase(); };
+const edPt = (v) => { const m = String(v || "").match(/([\d.]+)(pt|px)/); return m ? (m[2] === "px" ? Number(m[1]) * 0.75 : Number(m[1])) : 0; };
+function edItems(root) {
+  const BLOCK = /^(P|H1|H2|H3|H4|H5|H6|LI|DIV|BLOCKQUOTE|UL|OL|TABLE|TBODY|THEAD|TR|TD|TH|SECTION|HR)$/;
+  const inline = (node, st, segs) => {
+    node.childNodes.forEach(c => {
+      if (c.nodeType === 3) { if (c.nodeValue) segs.push({ ...st, t: c.nodeValue.replace(/\s+/g, " ") }); return; }
+      if (c.nodeType !== 1 || BLOCK.test(c.tagName)) return;
+      const tag = c.tagName, s2 = { ...st }, cs = c.style || {};
+      if (tag === "BR") { segs.push({ ...st, br: true }); return; }
+      if (tag === "STRONG" || tag === "B" || /^(bold|[6-9]00)$/.test(cs.fontWeight || "")) s2.b = true;
+      if (tag === "EM" || tag === "I" || cs.fontStyle === "italic") s2.i = true;
+      if (tag === "U" || /underline/.test(cs.textDecoration || cs.textDecorationLine || "")) s2.u = true;
+      if (tag === "S" || tag === "STRIKE" || /line-through/.test(cs.textDecoration || cs.textDecorationLine || "")) s2.s = true;
+      if (tag === "SUP" || cs.verticalAlign === "super") s2.va = "superscript";
+      if (tag === "SUB" || cs.verticalAlign === "sub") s2.va = "subscript";
+      if (tag === "FONT" && c.getAttribute("color")) s2.color = edHex(c.getAttribute("color"));
+      if (cs.color) s2.color = edHex(cs.color) || s2.color;
+      if (cs.backgroundColor) { const h = edHex(cs.backgroundColor); if (h) s2.bg = h; }
+      if (cs.fontSize) { const p = edPt(cs.fontSize); if (p) s2.pt = p; }
+      if (tag === "A" && /^https?:/i.test(c.getAttribute("href") || "")) s2.href = c.getAttribute("href");
+      if (tag === "DEL") s2.chg = "del";
+      if (tag === "INS") s2.chg = "ins";
+      inline(c, s2, segs);
+    });
+    return segs;
+  };
+  const para = (el, ctx, out) => {
+    const segs = inline(el, { i: el.classList && el.classList.contains("ed-img") }, []);
+    if (!segs.some(s => (s.t && s.t.trim()) || s.br) && !ctx.cell) return;
+    const st = el.style || {};
+    out.push({ type: "p", style: /^H[1-5]$/.test(el.tagName) ? "Heading" + el.tagName[1] : "", list: ctx.list, align: st.textAlign || ctx.align || "", line: st.lineHeight || ctx.line || "", ind: ctx.ind || 0, segs });
+  };
+  const walk = (el, ctx, out) => {
+    [...el.childNodes].forEach(c => {
+      if (c.nodeType === 3) { if (c.nodeValue.trim()) out.push({ type: "p", segs: [{ t: c.nodeValue.replace(/\s+/g, " ") }], ind: ctx.ind || 0 }); return; }
+      if (c.nodeType !== 1) return;
+      const tag = c.tagName;
+      if (tag === "HR") { out.push({ type: "hr" }); return; }
+      if (tag === "TABLE") {
+        out.push({ type: "table", rows: [...c.querySelectorAll("tr")].map(tr => [...tr.children].filter(td => /^T[DH]$/.test(td.tagName)).map(td => { const cell = []; if ([...td.children].some(k => BLOCK.test(k.tagName))) walk(td, { cell: true }, cell); else para(td, { cell: true }, cell); return cell; })) });
+        return;
+      }
+      if (tag === "UL" || tag === "OL") {
+        const kind = tag === "OL" ? "ol" : c.classList.contains("ed-check") ? "check" : "ul";
+        const lvl = ctx.list ? Math.min(ctx.list.lvl + 1, 4) : 0;
+        const listId = kind === "ol" ? (ctx.list && ctx.list.kind === "ol" ? ctx.list.id : (edItems.ol = (edItems.ol || 0) + 1)) : 0;
+        [...c.children].forEach(li => {
+          if (/^(UL|OL)$/.test(li.tagName)) { walk({ childNodes: [li] }, { ...ctx, list: { kind, lvl, id: listId } }, out); return; }
+          if (li.tagName !== "LI") { walk(li, ctx, out); return; }
+          const lctx = { ...ctx, list: { kind, lvl, id: listId, checked: li.dataset.checked === "1" } };
+          const head = li.cloneNode(true); head.querySelectorAll("ul,ol").forEach(x => x.remove());
+          if ([...head.children].some(k => BLOCK.test(k.tagName))) walk(head, lctx, out); else para(head, lctx, out);
+          [...li.children].filter(k => /^(UL|OL)$/.test(k.tagName)).forEach(sub => walk({ childNodes: [sub] }, lctx, out));
+        });
+        return;
+      }
+      const ml = parseFloat((c.style && (c.style.marginLeft || c.style.paddingLeft)) || "0") || 0;
+      const nctx = { ...ctx, ind: (ctx.ind || 0) + (tag === "BLOCKQUOTE" ? 1 : 0) + Math.round(ml / 40), align: (c.style && c.style.textAlign) || ctx.align, line: (c.style && c.style.lineHeight) || ctx.line };
+      if ([...c.children].some(k => BLOCK.test(k.tagName))) walk(c, nctx, out); else para(c, nctx, out);
+    });
+  };
+  edItems.ol = 0;
+  const out = []; walk(root, {}, out); return out;
+}
+function edDocx(root, track) {
+  const items = edItems(root), rels = [], date = new Date().toISOString().replace(/\.\d+Z$/, "Z");
+  let id = 1; const AUTH = "On-page grader"; let maxOl = 0;
+  const runs = (segs) => segs.map(sg => {
+    if (!track && sg.chg === "del") return "";
+    const rpr = (sg.href ? '<w:rStyle w:val="Hyperlink"/>' : "") + (sg.b ? "<w:b/>" : "") + (sg.i ? "<w:i/>" : "") + (sg.s ? "<w:strike/>" : "") + (sg.color && !sg.href ? `<w:color w:val="${sg.color}"/>` : "") + (sg.pt ? `<w:sz w:val="${Math.round(sg.pt * 2)}"/><w:szCs w:val="${Math.round(sg.pt * 2)}"/>` : "") + (sg.u ? '<w:u w:val="single"/>' : "") + (sg.bg ? `<w:shd w:val="clear" w:color="auto" w:fill="${sg.bg}"/>` : "") + (sg.va ? `<w:vertAlign w:val="${sg.va}"/>` : "");
+    const tt = track && sg.chg === "del" ? "delText" : "t";
+    const content = sg.br ? "<w:br/>" : `<w:${tt} xml:space="preserve">${xmlEsc(sg.t)}</w:${tt}>`;
+    let x = `<w:r>${rpr ? `<w:rPr>${rpr}</w:rPr>` : ""}${content}</w:r>`;
+    if (track && sg.chg) x = `<w:${sg.chg} w:id="${id++}" w:author="${AUTH}" w:date="${date}">${x}</w:${sg.chg}>`;
+    if (sg.href) { rels.push(sg.href); x = `<w:hyperlink r:id="rIdL${rels.length}" w:history="1">${x}</w:hyperlink>`; }
+    return x;
+  }).join("");
+  const JC = { center: "center", right: "right", end: "right", justify: "both", left: "left", start: "left" };
+  const paraXml = (p) => {
+    if (p.type === "hr") return '<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="6" w:space="1" w:color="AAAAAA"/></w:pBdr></w:pPr></w:p>';
+    if (p.type === "table") {
+      const n = Math.max(1, ...p.rows.map(r => r.length)), w = Math.floor(9360 / n);
+      const B = ["top", "left", "bottom", "right", "insideH", "insideV"].map(s => `<w:${s} w:val="single" w:sz="4" w:space="0" w:color="BFBFBF"/>`).join("");
+      return `<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/><w:tblBorders>${B}</w:tblBorders></w:tblPr><w:tblGrid>${`<w:gridCol w:w="${w}"/>`.repeat(n)}</w:tblGrid>${p.rows.map(r => `<w:tr>${r.map(cell => `<w:tc><w:tcPr><w:tcW w:w="${w}" w:type="dxa"/></w:tcPr>${cell.map(paraXml).join("") || "<w:p/>"}</w:tc>`).join("")}</w:tr>`).join("")}</w:tbl>`;
+    }
+    const L = p.list;
+    let num = "";
+    if (L && L.kind === "ul") num = `<w:numPr><w:ilvl w:val="${L.lvl}"/><w:numId w:val="1"/></w:numPr>`;
+    if (L && L.kind === "ol") { maxOl = Math.max(maxOl, L.id); num = `<w:numPr><w:ilvl w:val="${L.lvl}"/><w:numId w:val="${1 + L.id}"/></w:numPr>`; }
+    const lh = parseFloat(p.line); const spacing = lh && lh < 5 ? `<w:spacing w:line="${Math.round(240 * lh)}" w:lineRule="auto"/>` : "";
+    const indLvl = (p.ind || 0) + (L && L.kind === "check" ? L.lvl + 1 : 0);
+    const ind = indLvl && !(L && L.kind !== "check") ? `<w:ind w:left="${720 * indLvl}"/>` : "";
+    const jc = JC[p.align] && p.align !== "left" && p.align !== "start" ? `<w:jc w:val="${JC[p.align]}"/>` : "";
+    const ppr = (p.style ? `<w:pStyle w:val="${p.style}"/>` : "") + num + spacing + ind + jc;
+    const segs = L && L.kind === "check" ? [{ t: L.checked ? "☑ " : "☐ " }, ...p.segs] : p.segs;
+    return `<w:p>${ppr ? `<w:pPr>${ppr}</w:pPr>` : ""}${runs(segs)}</w:p>`;
+  };
+  const body = items.map(paraXml).join("");
+  const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
+  const lvls = (fmt) => [0, 1, 2, 3, 4].map(l => `<w:lvl w:ilvl="${l}"><w:start w:val="1"/><w:numFmt w:val="${fmt === "bullet" ? "bullet" : ["decimal", "lowerLetter", "lowerRoman", "decimal", "lowerLetter"][l]}"/><w:lvlText w:val="${fmt === "bullet" ? ["•", "◦", "▪", "•", "◦"][l] : "%" + (l + 1) + "."}"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="${720 * (l + 1)}" w:hanging="360"/></w:pPr></w:lvl>`).join("");
+  const nums = '<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>' + Array.from({ length: maxOl }, (_, i) => `<w:num w:numId="${2 + i}"><w:abstractNumId w:val="1"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="1"/></w:lvlOverride></w:num>`).join("");
+  const files = {
+    "[Content_Types].xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/></Types>`,
+    "_rels/.rels": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`,
+    "word/_rels/document.xml.rels": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdS" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rIdN" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>${rels.map((h, i) => `<Relationship Id="rIdL${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${xmlEsc(h)}" TargetMode="External"/>`).join("")}</Relationships>`,
+    "word/document.xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${W}><w:body>${body}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>`,
+    "word/styles.xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles ${W}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:sz w:val="22"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="160" w:line="276" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>${[1, 2, 3, 4, 5].map(n => `<w:style w:type="paragraph" w:styleId="Heading${n}"><w:name w:val="heading ${n}"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="${[0, 360, 280, 240, 200, 180][n]}" w:after="120"/><w:outlineLvl w:val="${n - 1}"/></w:pPr><w:rPr><w:b/><w:sz w:val="${[0, 40, 32, 28, 24, 22][n]}"/></w:rPr></w:style>`).join("")}<w:style w:type="character" w:styleId="Hyperlink"><w:name w:val="Hyperlink"/><w:rPr><w:color w:val="1155CC"/><w:u w:val="single"/></w:rPr></w:style></w:styles>`,
+    "word/numbering.xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:numbering ${W}><w:abstractNum w:abstractNumId="0"><w:multiLevelType w:val="hybridMultilevel"/>${lvls("bullet")}</w:abstractNum><w:abstractNum w:abstractNumId="1"><w:multiLevelType w:val="hybridMultilevel"/>${lvls("decimal")}</w:abstractNum>${nums}</w:numbering>`,
+  };
+  return edZip(files);
+}
+
+// ---- hide / show the section menu on the left
+const SIDE_KEY = "og:side-hidden";
+function sideApply() {
+  const main = document.querySelector("main"); let hidden = false;
+  try { hidden = localStorage.getItem(SIDE_KEY) === "1"; } catch (e) {}
+  main.classList.toggle("side-off", hidden);
+  $("side-open").hidden = !(main.classList.contains("has-side") && hidden);
+}
+function sideSet(hidden) { try { localStorage.setItem(SIDE_KEY, hidden ? "1" : "0"); } catch (e) {} sideApply(); }
 
 // ---- platform: Vercel app
 async function edAskFix(ctx) { return await task("fix", ctx); }
@@ -1575,6 +1791,7 @@ function init() {
   $("d-published").onchange = () => { if (isOld($("d-published").value)) $("d-refresh").checked = true; };
   $("run-btn").onclick = runReview;
   bindEditor();
+  $("side-open").onclick = () => sideSet(false);
   { const hd = document.querySelector("header.top"); const setTop = () => { if (hd) document.documentElement.style.setProperty("--ed-top", hd.offsetHeight + "px"); }; setTop(); window.addEventListener("resize", setTop); }
   ["d-url", "d-refresh"].forEach(id => $(id).addEventListener("change", () => renderCost()));
   bindSettings(); renderSettings();
