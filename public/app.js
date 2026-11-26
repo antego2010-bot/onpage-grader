@@ -1186,6 +1186,7 @@ function edEnsure(R) {
 }
 function edShow() {
   const hd = document.querySelector("header.top"); if (hd && getComputedStyle(hd).position === "sticky") document.documentElement.style.setProperty("--ed-top", hd.offsetHeight + "px");
+  requestAnimationFrame(() => { const tb = $("ed-toolbar"); if (tb && tb.offsetHeight) document.documentElement.style.setProperty("--ed-tb", tb.offsetHeight + "px"); edSpy(); });
   const R = S.review;
   const ok = (ED.key === "draft" && !!S.draft) || (R ? edEnsure(R) : false);
   $("ed-empty").hidden = ok; $("ed-wrap").hidden = !ok;
@@ -1200,6 +1201,31 @@ function edRefresh() {
   $("ed-count").textContent = n ? `${n} change${n === 1 ? "" : "s"} to review` : "No changes waiting";
   $("ed-accept-all").disabled = $("ed-reject-all").disabled = !n;
   $("count-ed").textContent = n ? `(${n})` : "";
+  edToc();
+}
+
+
+// ---- outline (left of the editor): H2s and H3s, click to jump, highlights the section in view
+function edToc() {
+  const list = $("ed-toc-list"); if (!list) return;
+  const hs = [...edDoc().querySelectorAll("h2,h3")].map(h => ({ h, t: edText(h) })).filter(x => x.t);
+  ED.heads = hs.map(x => x.h);
+  list.innerHTML = hs.length ? hs.map((x, i) => `<button type="button" class="ed-toc-i ${x.h.tagName === "H3" ? "lv3" : "lv2"}${x.h.closest(".ed-new") || x.h.querySelector("ins") ? " new" : ""}" data-i="${i}" title="${esc(x.t)}">${esc(x.t)}</button>`).join("") : '<p class="small muted" style="margin:0 8px">Your H2 and H3 headings show up here.</p>';
+  list.querySelectorAll("[data-i]").forEach(b => b.onclick = () => edJump(ED.heads[Number(b.dataset.i)]));
+  edSpy();
+}
+const edOffset = () => (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--ed-top")) || 0) + ($("ed-toolbar") ? $("ed-toolbar").offsetHeight : 0) + 14;
+function edJump(h) {
+  if (!h) return;
+  window.scrollTo({ top: h.getBoundingClientRect().top + window.scrollY - edOffset(), behavior: "smooth" });
+  h.classList.add("ed-flash"); setTimeout(() => h.classList.remove("ed-flash"), 1200);
+}
+function edSpy() {
+  const v = $("view-editor"); if (!v || v.hidden || !ED.heads) return;
+  const off = edOffset() + 10; let cur = -1;
+  ED.heads.forEach((h, i) => { if (h.getBoundingClientRect().top <= off) cur = i; });
+  if (cur < 0 && ED.heads.length) cur = 0;
+  $("ed-toc-list").querySelectorAll("[data-i]").forEach(b => b.classList.toggle("on", Number(b.dataset.i) === cur));
 }
 
 // ---- finding text in the editor (ignores crossed-out text)
@@ -1453,14 +1479,16 @@ function edCmd(cmd, val) { edDoc().focus(); document.execCommand(cmd, false, val
 function edHidePop() { $("ed-pop").hidden = true; ED.pop = null; }
 function bindEditor() {
   const doc = edDoc();
+  let spyRaf = 0; window.addEventListener("scroll", () => { if (spyRaf) return; spyRaf = requestAnimationFrame(() => { spyRaf = 0; edSpy(); }); }, { passive: true });
   doc.addEventListener("input", () => { clearTimeout(ED.saveT); ED.saveT = setTimeout(() => { edSave(); edRefresh(); }, 500); });
   doc.addEventListener("click", (e) => {
     const ch = e.target.closest("[data-c]");
     if (!ch || !doc.contains(ch)) { edHidePop(); return; }
     if (e.target.closest("a") && (e.metaKey || e.ctrlKey)) { window.open(e.target.closest("a").href, "_blank", "noopener"); return; }
     ED.pop = ch.dataset.c;
-    const wrap = doc.parentElement.getBoundingClientRect(), r = ch.getBoundingClientRect(), pop = $("ed-pop");
-    pop.hidden = false; pop.style.top = (r.bottom - wrap.top + 6) + "px"; pop.style.left = Math.max(8, Math.min(r.left - wrap.left, wrap.width - 220)) + "px";
+    const pop = $("ed-pop"); pop.hidden = false;
+    const wrap = (pop.offsetParent || doc.parentElement).getBoundingClientRect(), r = ch.getBoundingClientRect();
+    pop.style.top = (r.bottom - wrap.top + 6) + "px"; pop.style.left = Math.max(8, Math.min(r.left - wrap.left, wrap.width - 220)) + "px";
   });
   $("ed-pop").querySelectorAll("[data-act]").forEach(b => b.onmousedown = (e) => { e.preventDefault(); if (!ED.pop) return; edResolve(ED.pop, b.dataset.act === "accept"); edHidePop(); edSave(); edRefresh(); });
   document.querySelectorAll("#ed-toolbar [data-cmd]").forEach(b => b.onmousedown = (e) => { e.preventDefault(); const [c, v] = b.dataset.cmd.split(":"); edCmd(c, v ? "<" + v + ">" : undefined); });

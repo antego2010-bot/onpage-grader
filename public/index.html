@@ -287,6 +287,16 @@ input[type="password"] { background: var(--bg); border: 1px solid var(--line); b
 .ed-pop button { border: 0; background: var(--bg); border-radius: 6px; padding: 6px 12px; font: inherit; font-size: 13px; cursor: pointer; color: inherit; }
 .ed-pop button[data-act="accept"] { color: var(--good); }
 .ed-pop button[data-act="reject"] { color: var(--bad); }
+.ed-body { display: grid; grid-template-columns: 240px minmax(0, 1fr); }
+.ed-toc { position: sticky; top: calc(var(--ed-top, 0px) + var(--ed-tb, 46px)); align-self: start; max-height: calc(100vh - var(--ed-top, 0px) - var(--ed-tb, 46px)); overflow-y: auto; padding: 22px 8px 22px 12px; border-right: 1px solid var(--line); }
+.ed-toc-h { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 0 8px 8px; }
+.ed-toc-i { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; width: 100%; text-align: left; border: 0; background: none; font: inherit; font-size: 13px; line-height: 1.35; color: var(--ink); padding: 5px 8px; border-radius: 6px; cursor: pointer; margin-bottom: 1px; }
+.ed-toc-i.lv3 { padding-left: 22px; font-size: 12.5px; color: var(--muted); }
+.ed-toc-i:hover { background: var(--bg); }
+.ed-toc-i.on { color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+.ed-toc-i.new::after { content: " ●"; color: var(--good); font-size: 9px; vertical-align: 2px; }
+.ed-body .ed-doc { padding: 32px 44px 56px; }
+@media (max-width: 900px) { .ed-body { grid-template-columns: 1fr; } .ed-toc { display: none; } }
 .fixbtn { margin-top: 8px; }
 .fixbtn.done { color: var(--good); border-color: var(--good); }
 </style>
@@ -434,7 +444,10 @@ input[type="password"] { background: var(--bg); border: 1px solid var(--line); b
           <button type="button" data-cmd="redo" title="Redo">Redo</button>
         </div>
         <div class="ed-linkbar row" id="ed-linkbar" hidden><input id="ed-link-url" type="url" placeholder="https://"><button class="btn small primary" type="button" id="ed-link-ok">Add link</button><button class="btn small" type="button" id="ed-link-cancel">Cancel</button></div>
-        <div id="ed-doc" class="ed-doc" contenteditable="true" spellcheck="true" aria-label="Draft editor"></div>
+        <div class="ed-body">
+          <nav class="ed-toc" aria-label="Outline"><div class="ed-toc-h">Outline</div><div id="ed-toc-list"></div></nav>
+          <div id="ed-doc" class="ed-doc" contenteditable="true" spellcheck="true" aria-label="Draft editor"></div>
+        </div>
         <div id="ed-pop" class="ed-pop" hidden><button type="button" data-act="accept">✓ Accept</button><button type="button" data-act="reject">✗ Reject</button></div>
       </div>
     </div>
