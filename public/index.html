@@ -257,6 +257,38 @@ input[type="password"] { background: var(--bg); border: 1px solid var(--line); b
 .factors { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; }
 .factors .card ul { margin: 0; padding-left: 18px; font-size: 13px; display: grid; gap: 3px; }
 .src-ok { color: var(--good); font-weight: 600; } .src-warn { color: var(--warn); font-weight: 600; } .src-bad { color: var(--bad); font-weight: 600; }
+
+/* ---- editor ---- */
+.ed-panel { position: relative; padding: 0; }
+.ed-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 8px 10px; border-bottom: 1px solid var(--line); position: sticky; top: var(--ed-top, 0px); background: var(--surface); z-index: 3; border-radius: 12px 12px 0 0; }
+.ed-toolbar button { border: 1px solid transparent; background: none; border-radius: 6px; padding: 5px 10px; font: inherit; font-size: 13px; cursor: pointer; color: inherit; }
+.ed-toolbar button:hover { background: var(--bg); border-color: var(--line); }
+.ed-sep { width: 1px; height: 20px; background: var(--line); margin: 0 6px; }
+.ed-linkbar { padding: 8px 10px; border-bottom: 1px solid var(--line); gap: 8px; }
+.ed-linkbar input { flex: 1; min-width: 200px; }
+.ed-doc { padding: 32px 48px 56px; max-width: 860px; margin: 0 auto; min-height: 60vh; outline: none; font-size: 16px; line-height: 1.7; }
+.ed-doc h1 { font-size: 30px; line-height: 1.2; margin: 0 0 18px; }
+.ed-doc h2 { font-size: 23px; margin: 30px 0 10px; }
+.ed-doc h3 { font-size: 19px; margin: 24px 0 8px; }
+.ed-doc h4 { font-size: 17px; margin: 20px 0 6px; }
+.ed-doc p { margin: 0 0 14px; }
+.ed-doc ul, .ed-doc ol { margin: 0 0 14px; padding-left: 24px; }
+.ed-doc a { color: var(--accent); }
+.ed-doc del, .lg-del { color: var(--bad); background: var(--bad-soft); text-decoration: line-through; cursor: pointer; border-radius: 3px; }
+.ed-doc ins, .lg-ins { color: var(--good); background: var(--good-soft); text-decoration: none; cursor: pointer; border-radius: 3px; }
+.ed-doc del + ins { margin-left: 4px; }
+.ed-doc .ed-new { border-left: 3px solid var(--good); padding-left: 12px; }
+.ed-doc ul.ed-new, .ed-doc li.ed-new { padding-left: 24px; }
+.ed-doc .ed-link { background: var(--good-soft); outline: 1px dashed var(--good); border-radius: 3px; cursor: pointer; }
+.ed-doc .ed-img { color: var(--muted); font-style: italic; }
+.ed-doc .ed-cell { padding-left: 12px; border-left: 2px solid var(--line); margin-bottom: 6px; }
+.ed-doc .ed-flash { outline: 3px solid var(--accent); outline-offset: 3px; }
+.ed-pop { position: absolute; z-index: 5; display: flex; gap: 4px; padding: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.12); }
+.ed-pop button { border: 0; background: var(--bg); border-radius: 6px; padding: 6px 12px; font: inherit; font-size: 13px; cursor: pointer; color: inherit; }
+.ed-pop button[data-act="accept"] { color: var(--good); }
+.ed-pop button[data-act="reject"] { color: var(--bad); }
+.fixbtn { margin-top: 8px; }
+.fixbtn.done { color: var(--good); border-color: var(--good); }
 </style>
 </head>
 <body>
@@ -276,6 +308,7 @@ input[type="password"] { background: var(--bg); border: 1px solid var(--line); b
   <nav class="tabs" aria-label="Views">
     <a href="#content" data-tab="content">1 · Content</a>
     <a href="#feedback" data-tab="feedback">2 · Feedback <span class="count" id="count-fb"></span></a>
+    <a href="#editor" data-tab="editor">3 · Editor <span class="count" id="count-ed"></span></a>
     <a href="#how" data-tab="how">What it checks</a>
     <a href="#settings" data-tab="settings">Settings and keys</a>
   </nav>
@@ -370,6 +403,43 @@ input[type="password"] { background: var(--bg); border: 1px solid var(--line); b
     <div id="fb" class="stack" hidden></div>
   </section>
 
+  <!-- ============ EDITOR ============ -->
+  <section class="view" id="view-editor" hidden>
+    <div id="ed-empty" class="panel empty">Add content on the Content tab first. It opens here as an editable draft, and every "Implement fix" button in Feedback adds its change here.</div>
+    <div id="ed-wrap" class="stack" hidden>
+      <div class="panel pad stack">
+        <div class="row between" style="align-items:flex-start">
+          <div><h2 id="ed-title" style="margin:0">Editor</h2>
+            <p class="small muted ed-legend" style="margin:4px 0 0">Edit freely. Fixes you implement show as <span class="lg-del">crossed-out original</span> <span class="lg-ins">new text</span>: click a change to accept or reject it. Everything saves in this browser.</p></div>
+          <div class="row"><span class="small muted" id="ed-count"></span><button class="btn small" type="button" id="ed-accept-all">Accept all</button><button class="btn small" type="button" id="ed-reject-all">Reject all</button></div>
+        </div>
+        <div class="row" style="flex-wrap:wrap;gap:8px">
+          <button class="btn" type="button" id="ed-docx" title="Fixes come through as tracked changes (suggestions) in Word and Google Docs">Download .docx with suggestions</button>
+          <button class="btn" type="button" id="ed-docx-clean" title="All changes accepted">Download clean .docx</button>
+          <button class="btn primary" type="button" id="ed-gdoc">Copy and open Google Docs</button>
+        </div>
+      </div>
+      <div class="panel ed-panel">
+        <div class="ed-toolbar" id="ed-toolbar" role="toolbar" aria-label="Formatting">
+          <button type="button" data-cmd="bold" title="Bold"><b>B</b></button>
+          <button type="button" data-cmd="italic" title="Italic"><i>I</i></button>
+          <button type="button" data-cmd="formatBlock:h2" title="Heading 2">H2</button>
+          <button type="button" data-cmd="formatBlock:h3" title="Heading 3">H3</button>
+          <button type="button" data-cmd="formatBlock:p" title="Paragraph">¶</button>
+          <button type="button" data-cmd="insertUnorderedList" title="Bulleted list">• List</button>
+          <button type="button" id="ed-link" title="Link the selected words">Link</button>
+          <button type="button" data-cmd="unlink" title="Remove link">Unlink</button>
+          <span class="ed-sep"></span>
+          <button type="button" data-cmd="undo" title="Undo">Undo</button>
+          <button type="button" data-cmd="redo" title="Redo">Redo</button>
+        </div>
+        <div class="ed-linkbar row" id="ed-linkbar" hidden><input id="ed-link-url" type="url" placeholder="https://"><button class="btn small primary" type="button" id="ed-link-ok">Add link</button><button class="btn small" type="button" id="ed-link-cancel">Cancel</button></div>
+        <div id="ed-doc" class="ed-doc" contenteditable="true" spellcheck="true" aria-label="Draft editor"></div>
+        <div id="ed-pop" class="ed-pop" hidden><button type="button" data-act="accept">✓ Accept</button><button type="button" data-act="reject">✗ Reject</button></div>
+      </div>
+    </div>
+  </section>
+
   <!-- ============ HOW ============ -->
   <section class="view" id="view-how" hidden>
     <div class="panel pad stack">
@@ -395,6 +465,7 @@ input[type="password"] { background: var(--bg); border: 1px solid var(--line); b
           <li><b>Moz API · SERP (US, desktop)</b>: top 10, People Also Ask, SERP features, search intent, volume</li>
           <li><b>Full text of the top 10</b>: read live, so information gain is judged against the real articles</li>
           <li><b>Competitive gap analysis</b>: the subtopics at least 3 of the top 10 share, whether your draft covers each one, and what they all missed that you could add</li>
+          <li><b>Editor</b>: your draft as an editable document; "Implement fix" adds a fix as crossed-out original plus new text, to accept or reject, then download as .docx (fixes as suggestions) or paste into Google Docs</li>
           <li><b>Readability</b>: Flesch-Kincaid grade, reading ease and sentence length, counted in your browser; then Claude reads the draft as your audience would and flags where they'd pause (with rewrites) and what to show with a screenshot or example</li>
           <li><b>Moz API · keyword suggestions and metrics</b>: follow-up questions and their demand</li>
           <li><b>Moz API · ranking keywords</b>: what your page and your site rank for</li>

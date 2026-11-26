@@ -87,11 +87,12 @@ async function api(path, payload, opts = {}) {
 }
 
 // ================= tabs =================
-const VIEWS = ["content", "feedback", "how", "settings"];
+const VIEWS = ["content", "feedback", "editor", "how", "settings"];
 function showTab(name) {
   if (!VIEWS.includes(name)) name = "content";
   document.querySelectorAll("nav.tabs a").forEach(a => a.setAttribute("aria-current", a.dataset.tab === name ? "page" : "false"));
   VIEWS.forEach(v => $("view-" + v).hidden = v !== name);
+  if (name === "editor") edShow();
 }
 window.addEventListener("hashchange", () => showTab(location.hash.slice(1)));
 
@@ -462,6 +463,7 @@ function showDraft(d) {
   $("d-start-wrap").hidden = starts.length < 2;
   $("d-brief").textContent = d.start > 0 ? `${d.start} blocks above the article (brief or outline) are ignored.` : "";
   setTimeout(() => { try { renderCost(); } catch (e) {} }, 0);
+  edFromDraft(d);
   $("d-outline").innerHTML = d.art.filter(b => /^h[234]$/.test(b.k)).map(b => `<div class="${b.k === "h2" ? "h2" : "h3"}">${esc(b.text)}</div>`).join("") || '<div class="muted small">No headings found.</div>';
 }
 async function loadFile(file) {
@@ -794,7 +796,7 @@ async function runReview() {
       catch (e) { fail("vet", e); }
     } else step("vet", "skip", "no sources to check");
 
-    S.review = R; saveHistory(R); renderFeedback(R);
+    S.review = R; edAdopt(R, d); saveHistory(R); renderFeedback(R);
     location.hash = "#feedback";
     toast(R.errors.length ? "Feedback ready (some data was unavailable)." : "Feedback ready.");
   } catch (e) {
@@ -815,6 +817,7 @@ function oppHtml(o, showGroup) {
     ${quoteHtml(o)}
     <p>${esc(o.issue)}</p>
     <div class="fix"><b>Fix:</b> ${esc(o.suggestion)}</div>
+    ${g && FIX_GROUPS.has(g.id) ? fixBtn({ kind: "opp", group: g.title, factor: factorLabel(o.factor), block: o.block || "", quote: o.quote || "", issue: o.issue || "", suggestion: o.suggestion || "" }) : ""}
   </div>`;
 }
 function workHtml(w) { return `<div class="item good"><span class="lbl">${esc(factorLabel(w.factor))}</span><p>${esc(w.point)}</p>${quoteHtml(w)}</div>`; }
@@ -856,9 +859,9 @@ function gapPanel(R) {
   return `<div class="card"><div class="row"><span class="pill ${cov === T.length ? "good" : cov >= T.length * 0.7 ? "warn" : "bad"}">${cov} of ${T.length} covered</span>${part ? `<span class="pill warn">${part} partly</span>` : ""}<span class="small muted">Subtopics at least 3 of the top 10 cover · ${G.read} ranking pages read${G.skipped ? `, ${G.skipped} skipped (blocked, video or social)` : ""}</span></div></div>
   ${T.length ? `<div><div class="row between"><div class="sub-h">What the top 10 cover</div><button class="btn small" type="button" id="copy-gap">Copy table</button></div><div class="table-wrap"><table class="mini"><thead><tr><th>Subtopic</th><th class="n">Top 10</th><th>Your draft</th><th>Fix</th></tr></thead><tbody>${T.map(t => {
     const cl = t.draft === "covered" ? "yes" : t.draft === "partly" ? "partly" : "no";
-    return `<tr><td><b>${esc(t.topic)}</b>${t.examples.length ? `<div class="small muted">e.g. “${t.examples.map(esc).join("”, “")}”</div>` : ""}</td><td class="n" style="white-space:normal;min-width:120px"><b>${t.positions.length}</b> of ${G.read}<div class="small">${pos(t.positions)}</div></td><td><span class="tick ${cl}">${cl === "yes" ? "✓ covered" : cl === "partly" ? "~ partly" : "✗ missing"}</span>${t.block ? `<div class="small muted">${esc(t.block)}${t.head ? " · " + esc(clip(t.head, 60)) : ""}</div>` : ""}${t.note ? `<div class="small muted">${esc(t.note)}</div>` : ""}</td><td class="why" style="color:inherit">${esc(t.suggestion) || '<span class="muted">—</span>'}</td></tr>`;
+    return `<tr><td><b>${esc(t.topic)}</b>${t.examples.length ? `<div class="small muted">e.g. “${t.examples.map(esc).join("”, “")}”</div>` : ""}</td><td class="n" style="white-space:normal;min-width:120px"><b>${t.positions.length}</b> of ${G.read}<div class="small">${pos(t.positions)}</div></td><td><span class="tick ${cl}">${cl === "yes" ? "✓ covered" : cl === "partly" ? "~ partly" : "✗ missing"}</span>${t.block ? `<div class="small muted">${esc(t.block)}${t.head ? " · " + esc(clip(t.head, 60)) : ""}</div>` : ""}${t.note ? `<div class="small muted">${esc(t.note)}</div>` : ""}</td><td class="why" style="color:inherit">${esc(t.suggestion) || '<span class="muted">—</span>'}${t.draft !== "covered" ? `<div>${fixBtn({ kind: "gap_topic", topic: t.topic, draft: t.draft, block: t.block, note: t.note, suggestion: t.suggestion })}</div>` : ""}</td></tr>`;
   }).join("")}</tbody></table></div></div>` : '<p class="small muted">No subtopic is shared by 3 or more of the ranking pages that could be read.</p>'}
-  ${G.gaps.length ? `<div><div class="sub-h">Gaps the top 10 missed <span class="small muted">what would give this piece something extra</span></div><div class="cards">${G.gaps.map(g => `<div class="card"><div class="row"><span class="pill claude">${esc(GAP_FORM[g.form] || g.form)}</span><span class="small muted">${g.covered_by.length ? `only ${pos(g.covered_by)} touch${g.covered_by.length === 1 ? "es" : ""} it` : "none of the top 10 cover it"}</span></div><h4>${esc(g.idea)}</h4><p>${esc(g.why)}</p>${g.evidence ? `<p class="small"><b>Searchers ask:</b> ${esc(g.evidence)}</p>` : ""}${g.where ? `<p class="small muted"><b>Where:</b> ${esc(g.where)}</p>` : ""}</div>`).join("")}</div></div>` : ""}`;
+  ${G.gaps.length ? `<div><div class="sub-h">Gaps the top 10 missed <span class="small muted">what would give this piece something extra</span></div><div class="cards">${G.gaps.map(g => `<div class="card"><div class="row"><span class="pill claude">${esc(GAP_FORM[g.form] || g.form)}</span><span class="small muted">${g.covered_by.length ? `only ${pos(g.covered_by)} touch${g.covered_by.length === 1 ? "es" : ""} it` : "none of the top 10 cover it"}</span></div><h4>${esc(g.idea)}</h4><p>${esc(g.why)}</p>${g.evidence ? `<p class="small"><b>Searchers ask:</b> ${esc(g.evidence)}</p>` : ""}${g.where ? `<p class="small muted"><b>Where:</b> ${esc(g.where)}</p>` : ""}${fixBtn({ kind: "gap_idea", idea: g.idea, why: g.why, where: g.where, form: g.form, evidence: g.evidence })}</div>`).join("")}</div></div>` : ""}`;
 }
 function gapTSV(R) {
   const G = R.G; if (!G) return "";
@@ -894,7 +897,7 @@ function groupExtras(gid, R) {
     <div class="table-wrap"><table class="mini"><thead><tr><th>Claim</th><th>Needs</th><th>What to add</th><th>Possible source</th></tr></thead><tbody>${ev.map(e => {
       const v = (e.source_url || e.source_domain) && R.vetted ? R.vetted[domainOf(e.source_url || e.source_domain)] : null;
       const badge = v ? `<div class="small">DA ${fmt(v.da)} · Spam <span class="${v.spam >= 31 ? "src-bad" : v.spam >= 11 ? "src-warn" : "src-ok"}">${v.spam < 0 ? "n/a" : fmt(v.spam) + "%"}</span></div>` : (e.source_domain ? '<div class="small muted">not checked</div>' : "");
-      return `<tr><td class="sentence"><span class="small muted">${esc(e.block)}</span> “${esc(e.claim)}”</td><td><span class="pill neutral">${esc(e.need)}</span></td><td class="why" style="color:inherit">${esc(e.suggestion)}</td><td>${safeUrl(e.source_url) ? `<a href="${esc(e.source_url)}" target="_blank" rel="noopener">${esc(e.source_name || domainOf(e.source_url))}</a>` : esc(e.source_name || "Find a primary source")}${e.source_quote ? `<div class="small">“${esc(e.source_quote)}”</div>` : ""}${e.source_domain || e.source_url ? `<div class="small muted">${esc(domainOf(e.source_url || e.source_domain))}</div>` : ""}${badge}</td></tr>`;
+      return `<tr><td class="sentence"><span class="small muted">${esc(e.block)}</span> “${esc(e.claim)}”</td><td><span class="pill neutral">${esc(e.need)}</span></td><td class="why" style="color:inherit">${esc(e.suggestion)}<div>${fixBtn({ kind: "evidence", block: e.block, claim: e.claim, need: e.need, suggestion: e.suggestion, source_name: e.source_name || "", source_url: safeUrl(e.source_url), source_domain: e.source_domain || "" })}</div></td><td>${safeUrl(e.source_url) ? `<a href="${esc(e.source_url)}" target="_blank" rel="noopener">${esc(e.source_name || domainOf(e.source_url))}</a>` : esc(e.source_name || "Find a primary source")}${e.source_quote ? `<div class="small">“${esc(e.source_quote)}”</div>` : ""}${e.source_domain || e.source_url ? `<div class="small muted">${esc(domainOf(e.source_url || e.source_domain))}</div>` : ""}${badge}</td></tr>`;
     }).join("")}</tbody></table></div><p class="small muted" style="margin:6px 0 0">${(R.A && R.A._searches) ? `Linked sources were found by Claude's web search (${R.A._searches} searches). Open each one and confirm the figure or quote before citing.` : "Web search was off: named sources come from Claude's knowledge. Confirm each one before citing."}</p></div>`;
   }
   if (gid === "answer") {
@@ -908,9 +911,9 @@ function groupExtras(gid, R) {
     const fact = (k, v, flag) => `<div class="fact${flag ? " flag" : ""}"><div class="k">${esc(k)}</div><div class="v">${v}</div></div>`;
     const ecls = /^easy/.test(rr.ease) ? "good" : /fairly/.test(rr.ease) ? "good" : /effort/.test(rr.ease) ? "warn" : rr.ease ? "bad" : "neutral";
     const hardSecs = (rd.sections || []).filter(x => rd.grade != null && x.grade >= rd.grade + 1.5).slice(0, 4);
-    return `    ${hardSecs.length ? `<div><div class="sub-h">Sections that read harder than the rest</div><div class="table-wrap"><table class="mini"><thead><tr><th>Section</th><th class="n">Grade</th><th class="n">Avg sentence</th></tr></thead><tbody>${hardSecs.map(x => `<tr><td>${esc(x.head)} <span class="small muted">${esc(x.block)}</span></td><td class="n">${fmt(x.grade)}</td><td class="n">${fmt(x.avgSentence)} words</td></tr>`).join("")}</tbody></table></div></div>` : ""}
-    ${pz.length ? `<div><div class="row between"><div class="sub-h">Where a reader would pause <span class="small muted">${pz.length} sentence${pz.length === 1 ? "" : "s"} or word${pz.length === 1 ? "" : "s"}, with a rewrite</span></div><button class="btn small" type="button" id="copy-pauses">Copy table</button></div><div class="table-wrap"><table class="mini"><thead><tr><th>Where</th><th>As written</th><th>What trips the reader</th><th>Rewrite</th></tr></thead><tbody>${pz.map(p => `<tr><td class="small"><b>${esc(p.block)}</b><div class="muted">${esc(clip(p.head, 50))}</div></td><td class="sentence">“${esc(p.quote)}”</td><td class="why"><span class="pill neutral">${esc(p.type)}</span> ${esc(p.why)}</td><td class="why" style="color:inherit">${esc(p.rewrite)}</td></tr>`).join("")}</tbody></table></div></div>` : (R.RD ? '<p class="small muted" style="margin:0">No sentences stood out as slowing the reader down.</p>' : "")}
-    ${sh.length ? `<div><div class="sub-h">Show it, don't just tell it <span class="small muted">where a screenshot or example would help the reader</span></div><div class="cards">${sh.map(s => `<div class="card"><div class="row"><span class="pill claude">${esc(s.need)}</span>${s.block ? `<span class="small muted">${esc(s.block)}${s.head ? " · " + esc(clip(s.head, 50)) : ""}</span>` : ""}</div><h4>${esc(s.what)}</h4>${s.quote ? `<div class="quote">“${esc(s.quote)}”</div>` : ""}${s.why ? `<p>${esc(s.why)}</p>` : ""}</div>`).join("")}</div></div>` : ""}
+    return `    ${hardSecs.length ? `<div><div class="sub-h">Sections that read harder than the rest</div><div class="table-wrap"><table class="mini"><thead><tr><th>Section</th><th class="n">Grade</th><th class="n">Avg sentence</th><th></th></tr></thead><tbody>${hardSecs.map(x => `<tr><td>${esc(x.head)} <span class="small muted">${esc(x.block)}</span></td><td class="n">${fmt(x.grade)}</td><td class="n">${fmt(x.avgSentence)} words</td><td>${fixBtn({ kind: "hard_section", head: x.head, block: x.block, grade: x.grade, avgSentence: x.avgSentence })}</td></tr>`).join("")}</tbody></table></div></div>` : ""}
+    ${pz.length ? `<div><div class="row between"><div class="sub-h">Where a reader would pause <span class="small muted">${pz.length} sentence${pz.length === 1 ? "" : "s"} or word${pz.length === 1 ? "" : "s"}, with a rewrite</span></div><button class="btn small" type="button" id="copy-pauses">Copy table</button></div><div class="table-wrap"><table class="mini"><thead><tr><th>Where</th><th>As written</th><th>What trips the reader</th><th>Rewrite</th></tr></thead><tbody>${pz.map(p => `<tr><td class="small"><b>${esc(p.block)}</b><div class="muted">${esc(clip(p.head, 50))}</div></td><td class="sentence">“${esc(p.quote)}”</td><td class="why"><span class="pill neutral">${esc(p.type)}</span> ${esc(p.why)}</td><td class="why" style="color:inherit">${esc(p.rewrite)}<div>${fixBtn({ kind: "pause", block: p.block, quote: p.quote, rewrite: p.rewrite })}</div></td></tr>`).join("")}</tbody></table></div></div>` : (R.RD ? '<p class="small muted" style="margin:0">No sentences stood out as slowing the reader down.</p>' : "")}
+    ${sh.length ? `<div><div class="sub-h">Show it, don't just tell it <span class="small muted">where a screenshot or example would help the reader</span></div><div class="cards">${sh.map(s => `<div class="card"><div class="row"><span class="pill claude">${esc(s.need)}</span>${s.block ? `<span class="small muted">${esc(s.block)}${s.head ? " · " + esc(clip(s.head, 50)) : ""}</span>` : ""}</div><h4>${esc(s.what)}</h4>${s.quote ? `<div class="quote">“${esc(s.quote)}”</div>` : ""}${s.why ? `<p>${esc(s.why)}</p>` : ""}${s.block ? fixBtn({ kind: "show", block: s.block, what: s.what, need: s.need }) : ""}</div>`).join("")}</div></div>` : ""}
     <div class="sub-h">Layout and images</div>
     <div class="facts">
       ${fact("Words", fmt(st.words))}
@@ -931,7 +934,7 @@ function groupExtras(gid, R) {
     <div><div class="sub-h">Links from this post <span class="row"><span class="small muted">${links.length} from your site index</span>${links.length ? '<button class="btn small" type="button" id="copy-links">Copy as table</button>' : ""}</span></div>
     ${links.length ? `<div class="table-wrap"><table class="mini"><thead><tr><th>Where</th><th>Anchor in context</th><th>Link to</th><th>Why</th></tr></thead><tbody>${links.map(l => {
       const i = findAnchor(l.context, l.anchor); const ctxt = i < 0 ? esc(l.context.slice(0, 200)) : esc(l.context.slice(Math.max(0, i - 80), i)).replace(/^/, i > 80 ? "…" : "") + `<mark>${esc(l.context.slice(i, i + l.anchor.length))}</mark>` + esc(l.context.slice(i + l.anchor.length, i + l.anchor.length + 80)) + (i + l.anchor.length + 80 < l.context.length ? "…" : "");
-      return `<tr><td class="small"><b>${esc(l.block)}</b><div class="muted">${esc(l.head)}</div></td><td class="sentence">${ctxt}</td><td><span class="pill ${esc(l.type)}">${esc(TYPE_LABEL[l.type] || l.type)}</span><span class="t">${esc(l.title)}</span><span class="u">${linkTo(l.url, l.url)}</span></td><td class="why">${esc(l.reason)}</td></tr>`;
+      return `<tr><td class="small"><b>${esc(l.block)}</b><div class="muted">${esc(l.head)}</div></td><td class="sentence">${ctxt}</td><td><span class="pill ${esc(l.type)}">${esc(TYPE_LABEL[l.type] || l.type)}</span><span class="t">${esc(l.title)}</span><span class="u">${linkTo(l.url, l.url)}</span></td><td class="why">${esc(l.reason)}<div>${fixBtn({ kind: "link", block: l.block, anchor: l.anchor, url: full(l.url) })}</div></td></tr>`;
     }).join("")}</tbody></table></div>` : '<p class="small muted" style="margin:0">No new internal links suggested.</p>'}</div>
     <div><div class="sub-h">Links to this post <span class="row"><span class="small muted">${R.inboundNote ? esc(R.inboundNote) : `${(R.inbound || []).length} existing pages, checked by Claude`}</span>${(R.inbound || []).length ? '<button class="btn small" type="button" id="copy-inbound">Copy as table</button>' : ""}</span></div>
     ${(R.inbound || []).length ? `<div class="table-wrap"><table class="mini"><thead><tr><th>Existing page</th><th class="n">Clicks</th><th>Passage and anchor</th><th>Why</th></tr></thead><tbody>${R.inbound.map(l => {
@@ -1012,6 +1015,7 @@ function glanceRows(R, opps, work, hasF) {
 }
 function renderFeedback(R, keepSection) {
   $("fb-empty").hidden = true; $("fb").hidden = false;
+  FIXES = [];
   const opps = allOpps(R), work = allWorking(R);
   $("count-fb").textContent = opps.length ? `(${opps.length})` : "";
   const when = new Date(R.at).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -1052,6 +1056,7 @@ function renderFeedback(R, keepSection) {
   show(keepSection && order.includes(keepSection) ? keepSection : "overview");
   $("copy-fb").onclick = () => copyText(feedbackText(R));
   $("rerun-btn").onclick = () => { location.hash = "#content"; runReview(); };
+  fixBind($("fb"));
   const cl = $("copy-links"); if (cl) cl.onclick = () => copyText(["Block\tSection\tAnchor\tLink to\tWhy", ...(R.links || []).map(l => [l.block, l.head, l.anchor, full(l.url), l.reason].join("\t"))].join("\n"));
   const cg = $("copy-gap"); if (cg) cg.onclick = () => copyText(gapTSV(R));
   const cp = $("copy-pauses"); if (cp) cp.onclick = () => copyText(["Block\tSection\tAs written\tWhat trips the reader\tRewrite", ...((R.RD && R.RD.pauses) || []).map(p => [p.block, p.head, p.quote, p.type + ": " + p.why, p.rewrite].map(v => String(v || "").replace(/[\t\n]+/g, " ")).join("\t"))].join("\n"));
@@ -1111,10 +1116,387 @@ function renderHistory() {
   const h = readHistory();
   $("last-panel").hidden = !h.length;
   $("last-list").innerHTML = h.map(r => `<div class="row between"><div><b>${esc(r.title)}</b><div class="small muted">${esc(new Date(r.at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))} · ${esc(r.source || "")}</div></div><button class="btn small" type="button" data-open="${esc(r.id)}">Open feedback</button></div>`).join("");
-  $("last-list").querySelectorAll("[data-open]").forEach(b => b.onclick = () => { const r = readHistory().find(x => x.id === b.dataset.open); if (r) { S.review = r; renderFeedback(r); location.hash = "#feedback"; } });
+  $("last-list").querySelectorAll("[data-open]").forEach(b => b.onclick = () => { const r = readHistory().find(x => x.id === b.dataset.open); if (r) { S.review = r; edEnsure(r); renderFeedback(r); location.hash = "#feedback"; } });
 }
 
 // ================= init =================
+// ================= editor =================
+// The draft lives here as an editable document. "Implement fix" buttons in Feedback add their change here:
+// the original text is crossed out (<del>) and the fix sits next to it (<ins>), so the writer can accept or reject each one.
+const FIX_GROUPS = new Set(["value", "trust", "passages", "reading"]);
+const ED = { key: null, draft: null, saveT: 0, range: null, pop: null };
+const edDoc = () => $("ed-doc");
+const edStoreKey = (k) => "og:ed:" + k;
+function edLoad(k) { try { return localStorage.getItem(edStoreKey(k)); } catch (e) { return null; } }
+function edPrune(n) {
+  try {
+    const keep = new Set(readHistory().slice(0, n).map(r => r.id)); keep.add("draft");
+    for (let i = localStorage.length - 1; i >= 0; i--) { const k = localStorage.key(i); if (k && k.startsWith("og:ed:") && !keep.has(k.slice(6))) localStorage.removeItem(k); }
+  } catch (e) {}
+}
+function edStore(k, html) {
+  try { localStorage.setItem(edStoreKey(k), html); }
+  catch (e) { edPrune(3); try { localStorage.setItem(edStoreKey(k), html); } catch (e2) { toast("The editor couldn't save in this browser (storage is full)."); } }
+}
+function edSave() { if (ED.key) edStore(ED.key, edDoc().innerHTML); }
+
+// ---- draft blocks → editor HTML
+const edHref = (h) => { h = String(h || ""); return /^https?:\/\//i.test(h) ? h : /^\//.test(h) ? full(h) : ""; };
+function edInline(b) {
+  const t = b.text || ""; const marks = [];
+  (b.links || []).forEach(l => { if (!l.text) return; const i = t.indexOf(l.text); if (i >= 0 && !marks.some(m => i < m.e && i + l.text.length > m.s)) marks.push({ s: i, e: i + l.text.length, href: edHref(l.href) }); });
+  marks.sort((a, b) => a.s - b.s);
+  let html = "", pos = 0;
+  marks.forEach(m => { html += esc(t.slice(pos, m.s)) + (m.href ? `<a href="${esc(m.href)}">${esc(t.slice(m.s, m.e))}</a>` : esc(t.slice(m.s, m.e))); pos = m.e; });
+  return html + esc(t.slice(pos));
+}
+function edFromBlocks(d) {
+  const out = []; let inList = false;
+  d.art.forEach(b => {
+    if (b.k !== "li" && inList) { out.push("</ul>"); inList = false; }
+    if (/^h[1-4]$/.test(b.k)) out.push(`<${b.k} data-b="${b.id}">${edInline(b)}</${b.k}>`);
+    else if (b.k === "li") { if (!inList) { out.push("<ul>"); inList = true; } out.push(`<li data-b="${b.id}">${edInline(b)}</li>`); }
+    else if (b.k === "img") out.push(`<p class="ed-img" data-b="${b.id}">[Image${b.alt ? ": " + esc(b.alt) : ""}]</p>`);
+    else if (b.k === "table") return;
+    else out.push(`<p data-b="${b.id}"${b.k === "td" ? ' class="ed-cell"' : ""}>${edInline(b)}</p>`);
+  });
+  if (inList) out.push("</ul>");
+  return out.join("\n");
+}
+
+// ---- which document is open
+function edSet(key, html) {
+  ED.key = key; edDoc().innerHTML = html; edRefresh();
+}
+function edFromDraft(d) {
+  ED.draft = d; edSet("draft", edFromBlocks(d)); edSave();
+}
+// after a review finishes: the editor (with any edits made before the review) now belongs to that review
+function edAdopt(R, d) {
+  const html = ED.key === "draft" && ED.draft === d && edDoc().innerHTML.trim() ? edDoc().innerHTML : edFromBlocks(d);
+  edSet(R.id, html); edSave(); edPrune(6);
+}
+function edEnsure(R) {
+  if (!R) return !!(ED.key && edDoc().innerHTML.trim());
+  if (ED.key === R.id) return true;
+  const h = edLoad(R.id);
+  if (h) { edSet(R.id, h); return true; }
+  if (S.draft && S.draft.title === R.title) { edSet(R.id, edFromBlocks(S.draft)); edSave(); return true; }
+  return false;
+}
+function edShow() {
+  const hd = document.querySelector("header.top"); if (hd && getComputedStyle(hd).position === "sticky") document.documentElement.style.setProperty("--ed-top", hd.offsetHeight + "px");
+  const R = S.review;
+  const ok = (ED.key === "draft" && !!S.draft) || (R ? edEnsure(R) : false);
+  $("ed-empty").hidden = ok; $("ed-wrap").hidden = !ok;
+  if (!ok && R) $("ed-empty").textContent = "The editor for this review isn't saved in this browser. Load the same content on the Content tab to edit it here.";
+  edRefresh();
+}
+function edChanges() { return [...new Set([...edDoc().querySelectorAll("[data-c]")].map(e => e.dataset.c))]; }
+function edRefresh() {
+  const n = edChanges().length, doc = edDoc();
+  const h1 = doc.querySelector("h1");
+  $("ed-title").textContent = h1 ? h1.textContent.replace(/\s+/g, " ").trim().slice(0, 120) : "Editor";
+  $("ed-count").textContent = n ? `${n} change${n === 1 ? "" : "s"} to review` : "No changes waiting";
+  $("ed-accept-all").disabled = $("ed-reject-all").disabled = !n;
+  $("count-ed").textContent = n ? `(${n})` : "";
+}
+
+// ---- finding text in the editor (ignores crossed-out text)
+const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function edText(el) { const c = el.cloneNode(true); c.querySelectorAll("del").forEach(x => x.remove()); return c.textContent.replace(/\s+/g, " ").trim(); }
+function edFind(root, needle) {
+  needle = String(needle || "").trim(); if (!root || needle.length < 2) return null;
+  const nodes = []; let s = "";
+  const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: n => n.parentElement && n.parentElement.closest("del") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT });
+  while (w.nextNode()) { nodes.push({ n: w.currentNode, at: s.length }); s += w.currentNode.nodeValue; }
+  const norm = (x) => normQ(x).replace(/\s/g, " ").toLowerCase();
+  const words = norm(needle).replace(/^["“]|["”]$/g, "").split(/\s+/).filter(Boolean);
+  const m = new RegExp(words.map(escRe).join("\\s+")).exec(norm(s));
+  if (!m) return null;
+  const at = (i, end) => {
+    for (let k = 0; k < nodes.length; k++) { const n = nodes[k], len = n.n.nodeValue.length; if (end ? (i > n.at && i <= n.at + len) : (i >= n.at && i < n.at + len)) return { node: n.n, off: i - n.at }; }
+    const last = nodes[nodes.length - 1]; return { node: last.n, off: last.n.nodeValue.length };
+  };
+  const a = at(m.index, false), b = at(m.index + m[0].length, true);
+  const r = document.createRange(); r.setStart(a.node, a.off); r.setEnd(b.node, b.off);
+  return r;
+}
+const edBlock = (id) => id ? edDoc().querySelector(`[data-b="${String(id).trim()}"]`) : null;
+const edCid = () => "c" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+function edMd(t) {
+  return esc(String(t || "")).replace(/\[([^\]]+)\]\((https:\/\/[^)\s]+)\)/g, '<a href="$2">$1</a>').replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+}
+function edReplace(range, text, cid) {
+  const del = document.createElement("del"); del.dataset.c = cid;
+  del.appendChild(range.extractContents()); range.insertNode(del);
+  const ins = document.createElement("ins"); ins.dataset.c = cid; ins.innerHTML = edMd(text);
+  del.after(ins);
+}
+function edInsertAfter(ref, items, cid) {
+  if (!ref) { ref = edDoc().lastElementChild; }
+  let at = ref; const isLi = (t) => t === "li";
+  let list = null;
+  items.forEach(it => {
+    const type = /^(h2|h3|h4|li|p)$/.test(String(it.type || "").toLowerCase()) ? it.type.toLowerCase() : "p";
+    const inner = `<ins data-c="${cid}">${edMd(it.text)}</ins>`;
+    if (isLi(type)) {
+      if (at && at.tagName === "LI") { const li = document.createElement("li"); li.className = "ed-new"; li.dataset.c = cid; li.innerHTML = inner; at.after(li); at = li; list = null; return; }
+      if (!list) { list = document.createElement("ul"); list.className = "ed-new"; list.dataset.c = cid; (at && at.closest("ul,ol") || at).after(list); at = list; }
+      const li = document.createElement("li"); li.innerHTML = inner; list.appendChild(li); return;
+    }
+    list = null;
+    const el = document.createElement(type); el.className = "ed-new"; el.dataset.c = cid; el.innerHTML = inner;
+    const anchor = at && at.tagName === "LI" ? at.closest("ul,ol") : at;
+    if (anchor) anchor.after(el); else edDoc().appendChild(el);
+    at = el;
+  });
+}
+function edSectionIds(id) {
+  const els = [...edDoc().querySelectorAll("[data-b]")]; const i = els.findIndex(e => e.dataset.b === id); if (i < 0) return id ? [id] : [];
+  let s = i; while (s > 0 && !/^H[12]$/.test(els[s].tagName)) s--;
+  const out = []; for (let k = s; k < els.length; k++) { if (k > s && /^H[12]$/.test(els[k].tagName)) break; out.push(els[k].dataset.b); }
+  return out;
+}
+// outline for Claude: every heading, full text for the focus section(s), the first words of everything else
+function edSnapshot(focus) {
+  const els = [...edDoc().querySelectorAll("[data-b]")];
+  let sec = 0; const secOf = new Map(); els.forEach(el => { if (/^H[12]$/.test(el.tagName)) sec++; secOf.set(el, sec); });
+  const fs = new Set(els.filter(el => focus.includes(el.dataset.b)).map(el => secOf.get(el)));
+  const kind = (el) => /^H\d$/.test(el.tagName) ? el.tagName.toLowerCase() : el.tagName === "LI" ? "list item" : el.classList.contains("ed-img") ? "image" : "paragraph";
+  return els.map(el => {
+    const t = edText(el); const k = kind(el);
+    if (/^h/.test(k) || fs.has(secOf.get(el)) || !focus.length && t.length < 160) return `[${el.dataset.b}] (${k}) ${t}`;
+    const w = t.split(" "); return `[${el.dataset.b}] (${k}) ${w.slice(0, 20).join(" ")}${w.length > 20 ? " …" : ""}`;
+  }).join("\n").slice(0, 60000);
+}
+
+// ---- implementing a fix
+let FIXES = [];
+function fixKey(f) { return [f.kind, f.block || "", f.quote || f.claim || f.topic || f.idea || f.head || f.anchor || f.what || ""].join("|").slice(0, 300); }
+function fixBtn(f) {
+  f.key = fixKey(f); const i = FIXES.push(f) - 1;
+  const R = S.review, done = R && R.applied && R.applied[f.key];
+  return `<button type="button" class="btn small fixbtn${done ? " done" : ""}" data-fix="${i}">${done ? "✓ In editor · View" : "Implement fix"}</button>`;
+}
+function fixBind(root) { root.querySelectorAll("[data-fix]").forEach(b => b.onclick = () => implementFix(Number(b.dataset.fix), b)); }
+function edGoTo(cid) {
+  location.hash = "#editor";
+  setTimeout(() => { const el = cid && edDoc().querySelector(`[data-c="${cid}"]`); if (el) { el.scrollIntoView({ block: "center", behavior: "smooth" }); el.classList.add("ed-flash"); setTimeout(() => el.classList.remove("ed-flash"), 1800); } }, 60);
+}
+async function implementFix(i, btn) {
+  const f = FIXES[i], R = S.review;
+  if (!f || !R) return;
+  if (R.applied && R.applied[f.key]) { edGoTo(R.applied[f.key]); return; }
+  if (!edEnsure(R)) { toast("Load the same content on the Content tab first, then implement fixes."); return; }
+  btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> Adding to editor…';
+  try {
+    const cid = await applyFix(f);
+    R.applied = R.applied || {}; R.applied[f.key] = cid;
+    edSave(); edRefresh(); saveHistory(R);
+    document.querySelectorAll("[data-fix]").forEach(b => { const g = FIXES[Number(b.dataset.fix)]; if (g && g.key === f.key) { b.disabled = false; b.classList.add("done"); b.textContent = "✓ In editor · View"; } });
+    toast("Added to the editor.");
+  } catch (e) {
+    btn.disabled = false; btn.textContent = "Implement fix";
+    toast((e && e.message) || "Couldn't add this fix. Try again.");
+  }
+}
+async function applyFix(f) {
+  const cid = edCid();
+  if (f.kind === "pause") {
+    const r = edFind(edBlock(f.block), f.quote) || edFind(edDoc(), f.quote);
+    if (!r) throw new Error("That sentence isn't in the editor any more (it may have been edited).");
+    edReplace(r, f.rewrite, cid); return cid;
+  }
+  if (f.kind === "show") {
+    edInsertAfter(edBlock(f.block), [{ type: "p", text: `[Add ${f.need || "example"}: ${f.what}]` }], cid); return cid;
+  }
+  if (f.kind === "link") {
+    const r = edFind(edBlock(f.block), f.anchor) || edFind(edDoc(), f.anchor);
+    if (!r) throw new Error("The anchor text isn't in the editor any more (it may have been edited).");
+    const a = document.createElement("a"); a.href = f.url; a.className = "ed-link"; a.dataset.c = cid; a.dataset.link = "1";
+    a.appendChild(r.extractContents()); r.insertNode(a); return cid;
+  }
+  const focus = f.kind === "hard_section" ? edSectionIds(f.block) : (f.block ? [f.block] : []);
+  const out = await edAskFix({ fix: f, outline: edSnapshot(focus), title: (S.review && S.review.title) || "", u: (S.review && S.review.u) || {} });
+  let n = 0;
+  (out.edits || []).forEach(e => {
+    if (!e || !e.find || e.replace == null) return;
+    const r = edFind(edBlock(e.block), e.find) || edFind(edDoc(), e.find);
+    if (r && !r.collapsed) { edReplace(r, e.replace, cid); n++; }
+  });
+  const ins = out.insert || {};
+  if ((ins.blocks || []).length) { edInsertAfter(edBlock(ins.after) || edBlock(focus[focus.length - 1]), ins.blocks.filter(b => b && b.text), cid); n++; }
+  if (!n) throw new Error("Claude's fix didn't line up with the text in the editor. Try again.");
+  return cid;
+}
+
+// ---- accept / reject
+function edUnwrap(el) { const p = el.parentNode; while (el.firstChild) p.insertBefore(el.firstChild, el); el.remove(); }
+function edResolveIn(root, cid, accept) {
+  root.querySelectorAll(`[data-c="${cid}"]`).forEach(el => {
+    if (el.tagName === "DEL") accept ? el.remove() : edUnwrap(el);
+    else if (el.tagName === "INS") accept ? edUnwrap(el) : el.remove();
+    else if (el.dataset.link) { if (accept) { el.removeAttribute("data-c"); el.removeAttribute("data-link"); el.classList.remove("ed-link"); if (!el.className) el.removeAttribute("class"); } else edUnwrap(el); }
+    else if (el.classList.contains("ed-new")) { if (accept) { el.classList.remove("ed-new"); el.removeAttribute("data-c"); if (!el.className) el.removeAttribute("class"); } else el.remove(); }
+  });
+  root.querySelectorAll("ul:empty,ol:empty").forEach(x => x.remove());
+}
+function edResolve(cid, accept) { edResolveIn(edDoc(), cid, accept); }
+function edResolveAll(accept) { edChanges().forEach(c => edResolve(c, accept)); }
+
+// ---- export: .docx (fixes as tracked changes, or clean) built in the browser
+function edParas(root) {
+  const out = [];
+  const inline = (node, st, segs) => {
+    node.childNodes.forEach(c => {
+      if (c.nodeType === 3) { if (c.nodeValue) segs.push({ ...st, t: c.nodeValue.replace(/\s+/g, " ") }); return; }
+      if (c.nodeType !== 1) return;
+      const tag = c.tagName, s2 = { ...st };
+      if (tag === "BR") { segs.push({ ...st, br: true }); return; }
+      if (tag === "STRONG" || tag === "B") s2.b = true;
+      if (tag === "EM" || tag === "I") s2.i = true;
+      if (tag === "U") s2.u = true;
+      if (tag === "S" || tag === "STRIKE") s2.s = true;
+      if (tag === "A" && /^https?:/i.test(c.getAttribute("href") || "")) s2.href = c.getAttribute("href");
+      if (tag === "DEL") s2.chg = "del";
+      if (tag === "INS") s2.chg = "ins";
+      if (c.classList && c.classList.contains("ed-img")) s2.i = true;
+      inline(c, s2, segs);
+    });
+    return segs;
+  };
+  const BLOCK = /^(P|H1|H2|H3|H4|H5|H6|LI|DIV|BLOCKQUOTE|UL|OL|TABLE|TBODY|TR|TD|TH|SECTION)$/;
+  const walk = (el, list) => {
+    [...el.childNodes].forEach(c => {
+      if (c.nodeType === 3) { if (c.nodeValue.trim()) out.push({ style: "", segs: [{ t: c.nodeValue }] }); return; }
+      if (c.nodeType !== 1) return;
+      const tag = c.tagName;
+      if (tag === "UL" || tag === "OL") { walk(c, true); return; }
+      const hasBlock = [...c.children].some(k => BLOCK.test(k.tagName));
+      if (hasBlock && tag !== "LI") { walk(c, list); return; }
+      const style = /^H[1-4]$/.test(tag) ? "Heading" + tag[1] : "";
+      const segs = inline(c, { i: c.classList.contains("ed-img") }, []);
+      if (segs.some(s => s.t && s.t.trim()) || segs.some(s => s.br)) out.push({ style, list: tag === "LI" || list && tag !== "P", segs });
+      if (hasBlock && tag === "LI") [...c.children].filter(k => /^(UL|OL)$/.test(k.tagName)).forEach(k => walk(k, true));
+    });
+  };
+  walk(root, false);
+  return out;
+}
+const xmlEsc = (s) => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "");
+function edDocx(root, track) {
+  const paras = edParas(root), rels = [], date = new Date().toISOString().replace(/\.\d+Z$/, "Z");
+  let id = 1; const AUTH = "On-page grader";
+  const body = paras.map(p => {
+    const runs = p.segs.map(sg => {
+      if (!track && sg.chg === "del") return "";
+      const rpr = (sg.href ? '<w:rStyle w:val="Hyperlink"/>' : "") + (sg.b ? "<w:b/>" : "") + (sg.i ? "<w:i/>" : "") + (sg.s ? "<w:strike/>" : "") + (sg.u ? '<w:u w:val="single"/>' : "");
+      const content = sg.br ? "<w:br/>" : `<w:${track && sg.chg === "del" ? "delText" : "t"} xml:space="preserve">${xmlEsc(sg.t)}</w:${track && sg.chg === "del" ? "delText" : "t"}>`;
+      let x = `<w:r>${rpr ? `<w:rPr>${rpr}</w:rPr>` : ""}${content}</w:r>`;
+      if (track && sg.chg) x = `<w:${sg.chg} w:id="${id++}" w:author="${AUTH}" w:date="${date}">${x}</w:${sg.chg}>`;
+      if (sg.href) { rels.push(sg.href); x = `<w:hyperlink r:id="rIdL${rels.length}" w:history="1">${x}</w:hyperlink>`; }
+      return x;
+    }).join("");
+    const ppr = (p.style ? `<w:pStyle w:val="${p.style}"/>` : "") + (p.list ? '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>' : "");
+    return `<w:p>${ppr ? `<w:pPr>${ppr}</w:pPr>` : ""}${runs}</w:p>`;
+  }).join("");
+  const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
+  const files = {
+    "[Content_Types].xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/></Types>`,
+    "_rels/.rels": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`,
+    "word/_rels/document.xml.rels": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdS" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rIdN" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>${rels.map((h, i) => `<Relationship Id="rIdL${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${xmlEsc(h)}" TargetMode="External"/>`).join("")}</Relationships>`,
+    "word/document.xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${W}><w:body>${body}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>`,
+    "word/styles.xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles ${W}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:sz w:val="22"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="160" w:line="276" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>${[1, 2, 3, 4].map(n => `<w:style w:type="paragraph" w:styleId="Heading${n}"><w:name w:val="heading ${n}"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="${[0, 360, 280, 240, 200][n]}" w:after="120"/><w:outlineLvl w:val="${n - 1}"/></w:pPr><w:rPr><w:b/><w:sz w:val="${[0, 40, 32, 28, 24][n]}"/></w:rPr></w:style>`).join("")}<w:style w:type="character" w:styleId="Hyperlink"><w:name w:val="Hyperlink"/><w:rPr><w:color w:val="1155CC"/><w:u w:val="single"/></w:rPr></w:style></w:styles>`,
+    "word/numbering.xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:numbering ${W}><w:abstractNum w:abstractNumId="0"><w:multiLevelType w:val="hybridMultilevel"/><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="bullet"/><w:lvlText w:val="•"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>`,
+  };
+  return edZip(files);
+}
+const CRC_T = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(u8) { let c = 0xFFFFFFFF; for (let i = 0; i < u8.length; i++) c = CRC_T[(c ^ u8[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+function edZip(files) {
+  const enc = new TextEncoder(), chunks = [], central = []; let off = 0;
+  Object.entries(files).forEach(([name, text]) => {
+    const nm = enc.encode(name), data = enc.encode(text), crc = crc32(data);
+    const h = new DataView(new ArrayBuffer(30));
+    h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint16(8, 0, true); h.setUint16(10, 0, true); h.setUint16(12, 33, true);
+    h.setUint32(14, crc, true); h.setUint32(18, data.length, true); h.setUint32(22, data.length, true); h.setUint16(26, nm.length, true); h.setUint16(28, 0, true);
+    chunks.push(new Uint8Array(h.buffer), nm, data);
+    const c = new DataView(new ArrayBuffer(46));
+    c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(8, 0x0800, true); c.setUint16(10, 0, true); c.setUint16(12, 0, true); c.setUint16(14, 33, true);
+    c.setUint32(16, crc, true); c.setUint32(20, data.length, true); c.setUint32(24, data.length, true); c.setUint16(28, nm.length, true); c.setUint32(42, off, true);
+    central.push(new Uint8Array(c.buffer), nm);
+    off += 30 + nm.length + data.length;
+  });
+  const cdSize = central.reduce((a, x) => a + x.length, 0);
+  const e = new DataView(new ArrayBuffer(22));
+  e.setUint32(0, 0x06054b50, true); e.setUint16(8, Object.keys(files).length, true); e.setUint16(10, Object.keys(files).length, true); e.setUint32(12, cdSize, true); e.setUint32(16, off, true);
+  const all = [...chunks, ...central, new Uint8Array(e.buffer)];
+  const out = new Uint8Array(all.reduce((a, x) => a + x.length, 0)); let p = 0; all.forEach(x => { out.set(x, p); p += x.length; });
+  return out;
+}
+const DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+function edFileName(suffix) { return (($("ed-title").textContent || "draft").replace(/[^\w\s-]+/g, "").trim().replace(/\s+/g, "-").slice(0, 60) || "draft") + suffix + ".docx"; }
+function edCleanClone() { const c = edDoc().cloneNode(true); [...new Set([...c.querySelectorAll("[data-c]")].map(e => e.dataset.c))].forEach(id => edResolveIn(c, id, true)); return c; }
+// HTML for pasting into Google Docs: crossed-out and new text keep their look as formatting
+function edPasteHtml() {
+  const c = edDoc().cloneNode(true);
+  c.querySelectorAll("del").forEach(d => { const s = document.createElement("s"); s.style.color = "#b42318"; s.innerHTML = d.innerHTML; d.replaceWith(s); });
+  c.querySelectorAll("ins").forEach(d => { const s = document.createElement("span"); s.style.color = "#137333"; s.style.backgroundColor = "#e6f4ea"; s.innerHTML = d.innerHTML; d.replaceWith(s); });
+  c.querySelectorAll(".ed-link").forEach(a => { a.style.backgroundColor = "#e6f4ea"; });
+  c.querySelectorAll("[data-b],[data-c],[data-link],[class]").forEach(el => { el.removeAttribute("data-b"); el.removeAttribute("data-c"); el.removeAttribute("data-link"); el.removeAttribute("class"); });
+  return `<html><body>${c.innerHTML}</body></html>`;
+}
+
+// ---- editor UI
+function edCmd(cmd, val) { edDoc().focus(); document.execCommand(cmd, false, val); edDoc().dispatchEvent(new Event("input")); }
+function edHidePop() { $("ed-pop").hidden = true; ED.pop = null; }
+function bindEditor() {
+  const doc = edDoc();
+  doc.addEventListener("input", () => { clearTimeout(ED.saveT); ED.saveT = setTimeout(() => { edSave(); edRefresh(); }, 500); });
+  doc.addEventListener("click", (e) => {
+    const ch = e.target.closest("[data-c]");
+    if (!ch || !doc.contains(ch)) { edHidePop(); return; }
+    if (e.target.closest("a") && (e.metaKey || e.ctrlKey)) { window.open(e.target.closest("a").href, "_blank", "noopener"); return; }
+    ED.pop = ch.dataset.c;
+    const wrap = doc.parentElement.getBoundingClientRect(), r = ch.getBoundingClientRect(), pop = $("ed-pop");
+    pop.hidden = false; pop.style.top = (r.bottom - wrap.top + 6) + "px"; pop.style.left = Math.max(8, Math.min(r.left - wrap.left, wrap.width - 220)) + "px";
+  });
+  $("ed-pop").querySelectorAll("[data-act]").forEach(b => b.onmousedown = (e) => { e.preventDefault(); if (!ED.pop) return; edResolve(ED.pop, b.dataset.act === "accept"); edHidePop(); edSave(); edRefresh(); });
+  document.querySelectorAll("#ed-toolbar [data-cmd]").forEach(b => b.onmousedown = (e) => { e.preventDefault(); const [c, v] = b.dataset.cmd.split(":"); edCmd(c, v ? "<" + v + ">" : undefined); });
+  $("ed-link").onmousedown = (e) => {
+    e.preventDefault(); const sel = window.getSelection();
+    if (!sel.rangeCount || sel.isCollapsed || !doc.contains(sel.anchorNode)) { toast("Select the words to link first."); return; }
+    ED.range = sel.getRangeAt(0).cloneRange(); $("ed-linkbar").hidden = false; $("ed-link-url").value = "https://"; $("ed-link-url").focus();
+  };
+  const addLink = () => {
+    const u = $("ed-link-url").value.trim(); if (!/^https?:\/\/\S+\.\S+/.test(u)) { toast("Enter a full link starting with https://"); return; }
+    $("ed-linkbar").hidden = true; doc.focus(); const sel = window.getSelection(); sel.removeAllRanges(); if (ED.range) sel.addRange(ED.range); edCmd("createLink", u);
+  };
+  $("ed-link-ok").onclick = addLink;
+  $("ed-link-url").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addLink(); } if (e.key === "Escape") $("ed-linkbar").hidden = true; });
+  $("ed-link-cancel").onclick = () => { $("ed-linkbar").hidden = true; };
+  $("ed-accept-all").onclick = () => { edResolveAll(true); edSave(); edRefresh(); toast("All changes accepted."); };
+  $("ed-reject-all").onclick = () => { edResolveAll(false); edSave(); edRefresh(); toast("All changes rejected."); };
+  $("ed-docx").onclick = () => edDownload(edDocx(edDoc(), true), edFileName(""));
+  $("ed-docx-clean").onclick = () => edDownload(edDocx(edCleanClone(), false), edFileName("-clean"));
+  $("ed-gdoc").onclick = edGoogleDoc;
+}
+
+// ---- platform: Vercel app
+async function edAskFix(ctx) { return await task("fix", ctx); }
+function edDownload(bytes, name) {
+  const url = URL.createObjectURL(new Blob([bytes], { type: DOCX_TYPE }));
+  const a = document.createElement("a"); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+async function edGoogleDoc() {
+  const html = edPasteHtml(), plain = edDoc().innerText;
+  let copied = false;
+  try { await navigator.clipboard.write([new ClipboardItem({ "text/html": new Blob([html], { type: "text/html" }), "text/plain": new Blob([plain], { type: "text/plain" }) })]); copied = true; } catch (e) {}
+  window.open("https://docs.new", "_blank", "noopener");
+  toast(copied ? "Copied. In the new Google Doc, press Ctrl+V (Cmd+V on a Mac) to paste." : "Couldn't copy automatically: select all in the editor, copy, then paste into the new Google Doc.");
+}
 
 // ================= init =================
 function init() {
@@ -1131,11 +1513,13 @@ function init() {
   $("d-start").onchange = () => { if (!S.draft) return; const keep = [$("d-refresh").checked, $("d-published").value]; S.draft.start = Number($("d-start").value); zoneDraft(S.draft); showDraft(S.draft); $("d-refresh").checked = keep[0]; $("d-published").value = keep[1]; };
   $("d-published").onchange = () => { if (isOld($("d-published").value)) $("d-refresh").checked = true; };
   $("run-btn").onclick = runReview;
+  bindEditor();
   ["d-url", "d-refresh"].forEach(id => $(id).addEventListener("change", () => renderCost()));
   bindSettings(); renderSettings();
   showTab(location.hash.slice(1) || (settingsReady() ? "content" : "settings"));
   renderHistory();
-  const h = readHistory(); if (h.length) { S.review = h[0]; renderFeedback(h[0]); }
+  const h = readHistory(); if (h.length) { S.review = h[0]; edEnsure(h[0]); renderFeedback(h[0]); }
+  if (location.hash === "#editor") edShow();
   refreshSite();
   api("guidance").then(g => { if (g && g.fetchedAt) $("g-status").textContent = `Google guidance last re-read ${String(g.fetchedAt).slice(0, 10)}${g.changedAt ? `; last changed ${String(g.changedAt).slice(0, 10)}` : ""}.`; }).catch(() => {});
 }
