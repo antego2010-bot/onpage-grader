@@ -9,7 +9,7 @@ const CONCL_RE = /^\s*(in\s+)?(conclusion|conclusions|final thoughts|closing tho
 const TYPE_LABEL = {};
 
 const GROUPS = [
-  { id: "value", title: "Competitive gap analysis", q: "What do the top 10 cover, have you covered it, and what can only you add?", factors: { info_gain: "Information gain", experience: "First-hand experience", asset: "Net-new asset" } },
+  { id: "value", title: "Competitive gap analysis", q: "What do the top 10 cover, have you covered it, and what can only you add?", factors: { gap_topics: "What the top 10 cover", gap_missed: "What they missed", asset: "Net-new asset ideas" } },
   { id: "trust", title: "Evidence and trust", q: "Can a reader (and an AI system) trust and verify it?", factors: { evidence: "Evidence for claims", specificity: "Specific, direct claims", freshness: "Accuracy and freshness", tone: "Helpful, not promotional", author: "Author experience in the text" } },
   { id: "answer", title: "Satisfying search intent", q: "Does it give searchers what they came for, fast?", factors: { front_load: "Answer up front", followups: "Follow-up questions", intent_format: "Format matches intent", done_test: "The 'done' test" } },
   { id: "passages", title: "Passages AI can quote", q: "Could each section be lifted into an answer on its own?", factors: { self_contained: "Self-contained sections", headings: "Descriptive headings", naming: "Consistent naming" } },
@@ -18,6 +18,8 @@ const GROUPS = [
 ];
 const FACTOR_GROUP = {}; GROUPS.forEach(g => Object.keys(g.factors).forEach(f => FACTOR_GROUP[f] = g.id));
 const FACTOR_HELP = {
+  gap_topics: "The subtopics at least 3 of the top 10 cover, and whether your draft covers each one.",
+  gap_missed: "What the ranking pages miss that your audience wants: the extra that sets the piece apart.",
   info_gain: "What the piece adds beyond the pages already ranking (compared with the full text of the US top 10 from Moz).",
   experience: "Your own data, tool screenshots, tests, customer examples, the author's own results.",
   asset: "A tool, template, video, dataset or skill that makes the piece one of a kind.",
@@ -271,8 +273,8 @@ async function parseDocx(buf) {
     let k = inTable ? "td" : isList ? "li" : "p";
     const hm = sname.match(/heading\s*(\d)/) || (sid || "").match(/^Heading(\d)$/);
     if (sname === "title") k = "h1";
-    else if (hm) k = "h" + Math.min(4, Number(hm[1]));
-    else if (outl != null && !inTable) k = "h" + Math.min(4, Number(outl) + 1);
+    else if (hm) k = "h" + Math.min(5, Number(hm[1]));
+    else if (outl != null && !inTable) k = "h" + Math.min(5, Number(outl) + 1);
     const { text, links } = paraText(p);
     const t = text.replace(/\s+/g, " ").trim();
     if (!t) return;
@@ -295,7 +297,7 @@ function parsePaste(txt) {
     if (/^\[(image|img|graphic|screenshot)[^\]]*\]$/i.test(line)) { blocks.push({ k: "img", text: "", alt: "", links: [] }); continue; }
     if (/^\|.*\|$/.test(line)) { if (/^\|[\s:|-]+\|$/.test(line)) continue; if (!inTable) blocks.push({ k: "table", text: "", links: [] }); inTable = true; k = "td"; line = line.replace(/^\||\|$/g, "").split("|").map(s => s.trim()).join(" · "); }
     else inTable = false;
-    if ((m = line.match(/^(#{1,4})\s+(.*)$/))) { k = "h" + m[1].length; line = m[2]; }
+    if ((m = line.match(/^(#{1,5})\s+(.*)$/))) { k = "h" + m[1].length; line = m[2]; }
     else if ((m = line.match(/^([-*•]|\d+[.)])\s+(.*)$/))) { k = "li"; line = m[2]; }
     const links = []; let text = "", last = 0, mm; const re = /\[([^\]]+)\]\(([^)\s]+)\)/g;
     while ((mm = re.exec(line))) { text += line.slice(last, mm.index); links.push({ href: mm[2], text: mm[1] }); text += mm[1]; last = re.lastIndex; }
@@ -321,7 +323,7 @@ function buildDraft(blocks, source, opts = {}) {
   blocks = blocks.map((b, i) => ({ ...b, id: "B" + (i + 1), text: normQ(b.text), links: (b.links || []).map(l => ({ ...l, text: normQ(l.text) })) }));
   let start = -1;
   blocks.forEach((b, i) => { if (b.k === "h1") start = i; });
-  if (start < 0) { const f = blocks.findIndex(b => b.text.length > 3); if (f >= 0 && blocks[f].text.length < 140 && !/^h[2-4]$/.test(blocks[f].k)) { blocks[f].k = "h1"; start = f; } }
+  if (start < 0) { const f = blocks.findIndex(b => b.text.length > 3); if (f >= 0 && blocks[f].text.length < 140 && !/^h[2-5]$/.test(blocks[f].k)) { blocks[f].k = "h1"; start = f; } }
   const d = { blocks, source, start: Math.max(0, start), imagesKnown: opts.imagesKnown !== false, livePath: opts.livePath || "", published: opts.published || "" };
   zoneDraft(d);
   return d;
@@ -356,7 +358,7 @@ function draftStats(d) {
   let run = 0, longest = 0, longestAt = "";
   art.forEach(b => {
     if (b.k === "p") { run += words(b.text); if (run > longest) { longest = run; longestAt = b.head; } }
-    else if (b.k === "img" || b.k === "table" || b.k === "li" || /^h[2-4]$/.test(b.k)) run = 0;
+    else if (b.k === "img" || b.k === "table" || b.k === "li" || /^h[2-5]$/.test(b.k)) run = 0;
   });
   const firstH2 = art.findIndex(b => b.k === "h2");
   const introWords = art.slice(1, firstH2 < 0 ? art.length : firstH2).filter(b => !/^h/.test(b.k)).reduce((a, b) => a + words(b.text), 0);
@@ -464,7 +466,7 @@ function showDraft(d) {
   $("d-brief").textContent = d.start > 0 ? `${d.start} blocks above the article (brief or outline) are ignored.` : "";
   setTimeout(() => { try { renderCost(); } catch (e) {} }, 0);
   edFromDraft(d);
-  $("d-outline").innerHTML = d.art.filter(b => /^h[234]$/.test(b.k)).map(b => `<div class="${b.k === "h2" ? "h2" : "h3"}">${esc(b.text)}</div>`).join("") || '<div class="muted small">No headings found.</div>';
+  $("d-outline").innerHTML = d.art.filter(b => /^h[2345]$/.test(b.k)).map(b => `<div class="${b.k === "h2" ? "h2" : "h3"}">${esc(b.text)}</div>`).join("") || '<div class="muted small">No headings found.</div>';
 }
 async function loadFile(file) {
   if (!file) return;
@@ -806,9 +808,9 @@ async function runReview() {
 const PRI = { high: 0, medium: 1, low: 2 };
 const factorLabel = (f) => { const g = GROUPS.find(g => g.factors[f]); return g ? g.factors[f] : f; };
 function allOpps(R) {
-  return [R.A, R.B, R.RD, R.C].flatMap(x => (x && x.opportunities) || []).filter(o => o && FACTOR_GROUP[o.factor]).map(o => ({ ...o, priority: PRI[o.priority] != null ? o.priority : "medium" }));
+  return [R.A, R.B, R.RD, R.C].flatMap(x => (x && x.opportunities) || []).filter(o => o && FACTOR_GROUP[o.factor] && FACTOR_GROUP[o.factor] !== "value").map(o => ({ ...o, priority: PRI[o.priority] != null ? o.priority : "medium" }));
 }
-function allWorking(R) { return [R.A, R.B, R.RD, R.C].flatMap(x => (x && x.working) || []).filter(o => o && FACTOR_GROUP[o.factor]); }
+function allWorking(R) { return [R.A, R.B, R.RD, R.C].flatMap(x => (x && x.working) || []).filter(o => o && FACTOR_GROUP[o.factor] && FACTOR_GROUP[o.factor] !== "value"); }
 function quoteHtml(o) { return o.quote ? `<div class="quote">${o.block ? `<span class="small" style="font-style:normal">${esc(o.block)} · </span>` : ""}“${esc(o.quote)}”</div>` : ""; }
 function oppHtml(o, showGroup) {
   const g = GROUPS.find(g => g.id === FACTOR_GROUP[o.factor]);
@@ -885,9 +887,8 @@ function readingTop(R) {
 function groupExtras(gid, R) {
   const A = R.A || {}, B = R.B || {}, C = R.C || {};
   if (gid === "value") {
-    const u = A.unique_points || [], c = A.commodity_points || [], miss = A.missing_points || [], assets = A.assets || [];
-    return `${u.length || c.length ? `<div class="grid2"><div><div class="sub-h">Only this draft says</div><ul class="small" style="margin:0;padding-left:18px">${u.map(x => `<li>${esc(x)}</li>`).join("") || "<li class='muted'>Nothing clearly unique yet</li>"}</ul></div><div><div class="sub-h">Every ranking page already says</div><ul class="small" style="margin:0;padding-left:18px">${c.map(x => `<li>${esc(x)}</li>`).join("") || "<li class='muted'>—</li>"}</ul></div></div>` : ""}
-    ${R.G ? gapPanel(R) : miss.length ? `<div><div class="sub-h">Ranking pages cover it; this draft doesn't</div><ul class="small" style="margin:0;padding-left:18px">${miss.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>` : ""}
+    const assets = A.assets || [];
+    return `${R.G ? gapPanel(R) : '<p class="small muted">The competitive gap analysis didn\'t run for this review. Press Run again.</p>'}
     ${assets.length ? `<div><div class="sub-h">Net-new asset ideas</div><div class="cards">${assets.map(a => `<div class="card"><div class="row"><span class="pill claude">${esc(a.type)}</span><span class="pill ${a.effort === "low" ? "good" : a.effort === "high" ? "bad" : "warn"}">${esc(a.effort)} effort</span></div><h4>${esc(a.title)}</h4><p>${esc(a.what)}</p><p class="muted">${esc(a.why_unique)}</p>${a.moz_api ? `<p class="small"><b>Moz data:</b> ${esc(a.moz_api)}</p>` : ""}</div>`).join("")}</div></div>` : ""}`;
   }
   if (gid === "trust") {
@@ -966,6 +967,7 @@ function graphicsPanel(R) {
   <div class="body">${gr.length ? `<div class="cards">${gr.map((g, i) => `<div class="card"><div class="row"><span class="pill claude">${esc(g.type)}</span><span class="small muted">${esc(g.block)}</span></div><h4>${i + 1}. ${esc(g.title)}</h4>${g.passage ? `<div class="quote">“${esc(g.passage)}”</div>` : ""}<p>${esc(g.why)}</p>${g.keep_in_text ? `<p class="small"><b>Keep in the text:</b> ${esc(g.keep_in_text)}</p>` : ""}</div>`).join("")}</div>` : '<p class="small muted" style="margin:0">No strong graphic opportunities found.</p>'}</div></section>`;
 }
 function groupPanel(g, R, work, opps) {
+  if (g.id === "value") { const st = groupStatus(g.id, R, opps, work); return `<section class="group" id="g-${g.id}"><header><div><h2>${esc(g.title)}</h2><p>${esc(g.q)}</p></div><span class="status ${st.cls}">${esc(st.label)}</span></header><div class="body">${groupExtras(g.id, R)}</div></section>`; }
   const w = work.filter(x => FACTOR_GROUP[x.factor] === g.id), o = opps.filter(x => FACTOR_GROUP[x.factor] === g.id).sort((a, b) => PRI[a.priority] - PRI[b.priority]);
   const st = groupStatus(g.id, R, opps, work);
   return `<section class="group" id="g-${g.id}"><header><div><h2>${esc(g.title)}</h2><p>${esc(g.q)}</p></div><span class="status ${st.cls}">${esc(st.label)}</span></header>
@@ -981,6 +983,12 @@ function groupPanel(g, R, work, opps) {
 }
 const GROUP_REVIEW = { value: "A", trust: "A", answer: "B", passages: "B", reading: "RD", connect: "C" };
 function groupStatus(gid, R, opps, work) {
+  if (gid === "value") {
+    const G = R.G; if (!G) return { cls: "none", label: "Not reviewed", headline: "The competitive gap analysis didn't run for this review. Press Run again." };
+    const T = G.topics, c = T.filter(t => t.draft === "covered").length, r = T.length ? c / T.length : 1;
+    const cls = r >= 0.8 ? "strong" : r >= 0.5 ? "mixed" : "needs";
+    return { cls, label: cls === "needs" ? "Needs work" : cls === "mixed" ? "Mixed" : "Strong", headline: `Covers ${c} of ${T.length} subtopics the top 10 share · ${G.gaps.length} gap${G.gaps.length === 1 ? "" : "s"} they missed` };
+  }
   const rv = gid === "reading" ? (R.RD || R.B) : R[GROUP_REVIEW[gid]];
   if (!rv || (!rv.summary && !(rv.working || []).length && !(rv.opportunities || []).length && !(rv.links || []).length)) return { cls: "none", label: "Not reviewed", headline: "This part of the review didn't run. Press Run again." };
   const sm = [R.RD, R.A, R.B, R.C].map(x => x && x.summary && x.summary[gid]).find(Boolean) || {};
@@ -1007,7 +1015,7 @@ function glanceRows(R, opps, work, hasF) {
     let ct = `${w.length} working · ${o.length} to fix`;
     if (g.id === "connect") ct = `${(R.links || []).length} out · ${(R.inbound || []).length} in`;
     if (g.id === "reading" && R.RD) { const rd = (R.stats || {}).read; ct = `${rd ? "grade " + fmt(rd.grade) + " · " : ""}${R.RD.pauses.length} pauses · ${R.RD.show_me.length} to show`; if (!o[0] && R.RD.pauses[0]) tf = `Top fix: ${clip(R.RD.pauses[0].rewrite, 140)}`; }
-    if (g.id === "value" && R.G && R.G.topics.length) { const c = R.G.topics.filter(t => t.draft === "covered").length; ct = `covers ${c} of ${R.G.topics.length} common subtopics · ${R.G.gaps.length} gaps`; }
+    if (g.id === "value" && R.G && R.G.topics.length) { const c = R.G.topics.filter(t => t.draft === "covered").length; const m = R.G.topics.find(t => t.draft !== "covered"); tf = m ? `Top fix: ${clip(m.suggestion || m.topic, 140)}` : R.G.gaps[0] ? `Add: ${clip(R.G.gaps[0].idea, 140)}` : "No fixes needed."; ct = `covers ${c} of ${R.G.topics.length} common subtopics · ${R.G.gaps.length} gaps`; }
     rows.push({ go: g.id, st, name: g.title, hl: st.headline || (w[0] ? w[0].point : g.q), tf, ct });
     if (g.id === "reading") { const gr = (R.B && R.B.graphics) || []; rows.push({ go: "graphics", st: { cls: gr.length ? "info" : "strong", label: gr.length ? `${gr.length} idea${gr.length === 1 ? "" : "s"}` : "None" }, name: "Graphic ideas", hl: gr.length ? clip(gr.map(x => x.title).join(" · "), 160) : "No strong graphic opportunities found.", tf: gr.length ? "Passages that would land better as a graphic, with what to keep in the text." : "", ct: "" }); }
   });
@@ -1021,7 +1029,7 @@ function renderFeedback(R, keepSection) {
   const when = new Date(R.at).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
   const u = R.u || {};
   const hasF = !!(R.F && (R.F.scope || (R.F.net_new || []).length));
-  const cnt = (gid) => { const o = opps.filter(x => FACTOR_GROUP[x.factor] === gid); return { n: o.length, hi: o.filter(x => x.priority === "high").length }; };
+  const cnt = (gid) => { if (gid === "value") { const G = R.G; return G ? { n: G.topics.filter(t => t.draft !== "covered").length + G.gaps.length, hi: G.topics.filter(t => t.draft === "missing").length } : { n: 0, hi: 0 }; } const o = opps.filter(x => FACTOR_GROUP[x.factor] === gid); return { n: o.length, hi: o.filter(x => x.priority === "high").length }; };
   const nGr = ((R.B && R.B.graphics) || []).length;
   const secs = [
     { id: "overview", label: "At a glance" },
@@ -1037,21 +1045,21 @@ function renderFeedback(R, keepSection) {
     <div class="row between"><h2>${esc(R.title)}</h2><div class="row"><button class="btn" type="button" id="copy-fb">Copy feedback</button><button class="btn claude" type="button" id="rerun-btn"${S.draft ? "" : " disabled"}>Run again</button></div></div>
     <div class="meta-chips"><span class="pill neutral">Topic: ${esc(u.topic)}</span><span class="pill neutral">Reads as: “${esc(u.main_query)}”</span><span class="pill neutral">${esc(u.content_type)}</span>${u.audience ? `<span class="pill neutral">For: ${esc(u.audience)}</span>` : ""}${R.livePath ? `<span class="pill good">Live: ${esc(R.livePath)}</span>` : ""}${hasF ? `<span class="pill claude">Refresh${R.published ? " · published " + esc(R.published) : ""}</span>` : ""}</div>
     <p class="small muted" style="margin:0">Reviewed ${esc(when)} · ${work.length} things working · ${opps.length} opportunities (${opps.filter(o => o.priority === "high").length} high) · no score, on purpose${R.errors.length ? ` · <span class="src-warn">some data unavailable: ${esc(R.errors.join(" / "))}</span>` : ""}</p>
-  </div>
-  <div class="secpanel"><div class="hd"><div><h2>Sections</h2><p>Blue chips have high-priority fixes; the number is how many items each holds. Click one to focus on it.</p></div><button class="btn small" type="button" data-sec="all" aria-pressed="false">Show everything</button></div>
-  <nav class="secnav" aria-label="Feedback sections">${secs.map(s => `<button type="button" data-sec="${s.id}" aria-pressed="false" class="${s.hi ? "core" : ""}">${esc(s.label)}${s.badge ? ` <span class="b${s.hi ? " hi" : ""}" title="${s.badge} items${s.hi ? ", " + s.hi + " high priority" : ""}">${s.badge}</span>` : ""}</button>`).join("")}</nav></div>
+  </div></div>
   <div data-s="overview" class="stack">${glanceRows(R, opps, work, hasF)}</div>
   <div data-s="serp" class="stack">${serpPanel(R)}${foot("serp")}</div>
   ${hasF ? `<div data-s="refresh" class="stack">${refreshPanel(R)}${foot("refresh")}</div>` : ""}
   ${GROUPS.map(g => `<div data-s="${g.id}" class="stack">${groupPanel(g, R, work, opps)}${foot(g.id)}</div>${g.id === "reading" ? `<div data-s="graphics" class="stack">${graphicsPanel(R)}${foot("graphics")}</div>` : ""}`).join("")}`;
+  document.querySelector("main").classList.add("has-side"); $("side").hidden = false;
+  $("side").innerHTML = `<div class="side-h">Feedback sections</div><div class="side-t" title="${esc(R.title)}">${esc(clip(R.title, 80))}</div><nav class="side-nav" aria-label="Feedback sections">${secs.map(s => `<button type="button" data-sec="${s.id}" aria-current="false"><span>${esc(s.label)}</span>${s.badge ? `<span class="b${s.hi ? " hi" : ""}" title="${s.badge} items${s.hi ? `, ${s.hi} high priority` : ""}">${s.badge}</span>` : ""}</button>`).join("")}<button type="button" class="all" data-sec="all" aria-current="false">Show everything</button></nav><p class="side-note">Blue badges: sections with high-priority fixes.</p>`;
   const show = (id) => {
     S.fbSection = id;
-    $("fb").querySelectorAll("[data-sec]").forEach(b => b.setAttribute("aria-pressed", b.dataset.sec === id ? "true" : "false"));
+    $("side").querySelectorAll("[data-sec]").forEach(b => b.setAttribute("aria-current", b.dataset.sec === id ? "true" : "false"));
     $("fb").querySelectorAll("[data-s]").forEach(el => { el.hidden = id === "all" ? el.dataset.s === "overview" : el.dataset.s !== id; });
     $("fb").querySelectorAll(".sec-foot").forEach(f => f.hidden = id === "all");
-    const nav = $("fb").querySelector(".secpanel"); if (nav) { const top = nav.getBoundingClientRect().top + window.scrollY - 120; if (window.scrollY > top) window.scrollTo({ top: Math.max(0, top) }); }
+    const top = $("fb").getBoundingClientRect().top + window.scrollY - (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--ed-top")) || 0) - 14; if (window.scrollY > top) window.scrollTo({ top: Math.max(0, top) });
   };
-  $("fb").querySelectorAll("[data-sec]").forEach(b => b.onclick = () => show(b.dataset.sec));
+  $("side").querySelectorAll("[data-sec]").forEach(b => b.onclick = () => { if (location.hash !== "#feedback") location.hash = "#feedback"; show(b.dataset.sec); });
   $("fb").querySelectorAll("[data-go]").forEach(b => b.onclick = () => show(b.dataset.go));
   show(keepSection && order.includes(keepSection) ? keepSection : "overview");
   $("copy-fb").onclick = () => copyText(feedbackText(R));
@@ -1154,7 +1162,7 @@ function edFromBlocks(d) {
   const out = []; let inList = false;
   d.art.forEach(b => {
     if (b.k !== "li" && inList) { out.push("</ul>"); inList = false; }
-    if (/^h[1-4]$/.test(b.k)) out.push(`<${b.k} data-b="${b.id}">${edInline(b)}</${b.k}>`);
+    if (/^h[1-5]$/.test(b.k)) out.push(`<${b.k} data-b="${b.id}">${edInline(b)}</${b.k}>`);
     else if (b.k === "li") { if (!inList) { out.push("<ul>"); inList = true; } out.push(`<li data-b="${b.id}">${edInline(b)}</li>`); }
     else if (b.k === "img") out.push(`<p class="ed-img" data-b="${b.id}">[Image${b.alt ? ": " + esc(b.alt) : ""}]</p>`);
     else if (b.k === "table") return;
@@ -1208,9 +1216,9 @@ function edRefresh() {
 // ---- outline (left of the editor): H2s and H3s, click to jump, highlights the section in view
 function edToc() {
   const list = $("ed-toc-list"); if (!list) return;
-  const hs = [...edDoc().querySelectorAll("h2,h3")].map(h => ({ h, t: edText(h) })).filter(x => x.t);
+  const hs = [...edDoc().querySelectorAll("h2,h3,h4,h5")].map(h => ({ h, t: edText(h) })).filter(x => x.t);
   ED.heads = hs.map(x => x.h);
-  list.innerHTML = hs.length ? hs.map((x, i) => `<button type="button" class="ed-toc-i ${x.h.tagName === "H3" ? "lv3" : "lv2"}${x.h.closest(".ed-new") || x.h.querySelector("ins") ? " new" : ""}" data-i="${i}" title="${esc(x.t)}">${esc(x.t)}</button>`).join("") : '<p class="small muted" style="margin:0 8px">Your H2 and H3 headings show up here.</p>';
+  list.innerHTML = hs.length ? hs.map((x, i) => `<button type="button" class="ed-toc-i lv${x.h.tagName[1]}${x.h.closest(".ed-new") || x.h.querySelector("ins") ? " new" : ""}" data-i="${i}" title="${esc(x.h.tagName + " · " + x.t)}"><span class="ed-tag">${x.h.tagName}</span>${esc(x.t)}</button>`).join("") : '<p class="small muted" style="margin:0 8px">Your H2 to H5 headings show up here.</p>';
   list.querySelectorAll("[data-i]").forEach(b => b.onclick = () => edJump(ED.heads[Number(b.dataset.i)]));
   edSpy();
 }
@@ -1264,7 +1272,7 @@ function edInsertAfter(ref, items, cid) {
   let at = ref; const isLi = (t) => t === "li";
   let list = null;
   items.forEach(it => {
-    const type = /^(h2|h3|h4|li|p)$/.test(String(it.type || "").toLowerCase()) ? it.type.toLowerCase() : "p";
+    const type = /^(h2|h3|h4|h5|li|p)$/.test(String(it.type || "").toLowerCase()) ? it.type.toLowerCase() : "p";
     const inner = `<ins data-c="${cid}">${edMd(it.text)}</ins>`;
     if (isLi(type)) {
       if (at && at.tagName === "LI") { const li = document.createElement("li"); li.className = "ed-new"; li.dataset.c = cid; li.innerHTML = inner; at.after(li); at = li; list = null; return; }
@@ -1401,7 +1409,7 @@ function edParas(root) {
       if (tag === "UL" || tag === "OL") { walk(c, true); return; }
       const hasBlock = [...c.children].some(k => BLOCK.test(k.tagName));
       if (hasBlock && tag !== "LI") { walk(c, list); return; }
-      const style = /^H[1-4]$/.test(tag) ? "Heading" + tag[1] : "";
+      const style = /^H[1-5]$/.test(tag) ? "Heading" + tag[1] : "";
       const segs = inline(c, { i: c.classList.contains("ed-img") }, []);
       if (segs.some(s => s.t && s.t.trim()) || segs.some(s => s.br)) out.push({ style, list: tag === "LI" || list && tag !== "P", segs });
       if (hasBlock && tag === "LI") [...c.children].filter(k => /^(UL|OL)$/.test(k.tagName)).forEach(k => walk(k, true));
@@ -1433,7 +1441,7 @@ function edDocx(root, track) {
     "_rels/.rels": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`,
     "word/_rels/document.xml.rels": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdS" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rIdN" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>${rels.map((h, i) => `<Relationship Id="rIdL${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${xmlEsc(h)}" TargetMode="External"/>`).join("")}</Relationships>`,
     "word/document.xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${W}><w:body>${body}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>`,
-    "word/styles.xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles ${W}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:sz w:val="22"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="160" w:line="276" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>${[1, 2, 3, 4].map(n => `<w:style w:type="paragraph" w:styleId="Heading${n}"><w:name w:val="heading ${n}"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="${[0, 360, 280, 240, 200][n]}" w:after="120"/><w:outlineLvl w:val="${n - 1}"/></w:pPr><w:rPr><w:b/><w:sz w:val="${[0, 40, 32, 28, 24][n]}"/></w:rPr></w:style>`).join("")}<w:style w:type="character" w:styleId="Hyperlink"><w:name w:val="Hyperlink"/><w:rPr><w:color w:val="1155CC"/><w:u w:val="single"/></w:rPr></w:style></w:styles>`,
+    "word/styles.xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles ${W}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:sz w:val="22"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="160" w:line="276" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>${[1, 2, 3, 4, 5].map(n => `<w:style w:type="paragraph" w:styleId="Heading${n}"><w:name w:val="heading ${n}"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="${[0, 360, 280, 240, 200, 180][n]}" w:after="120"/><w:outlineLvl w:val="${n - 1}"/></w:pPr><w:rPr><w:b/><w:sz w:val="${[0, 40, 32, 28, 24, 22][n]}"/></w:rPr></w:style>`).join("")}<w:style w:type="character" w:styleId="Hyperlink"><w:name w:val="Hyperlink"/><w:rPr><w:color w:val="1155CC"/><w:u w:val="single"/></w:rPr></w:style></w:styles>`,
     "word/numbering.xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:numbering ${W}><w:abstractNum w:abstractNumId="0"><w:multiLevelType w:val="hybridMultilevel"/><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="bullet"/><w:lvlText w:val="•"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>`,
   };
   return edZip(files);
@@ -1475,6 +1483,25 @@ function edPasteHtml() {
 }
 
 // ---- editor UI
+const ED_STYLE = { P: "p", H1: "h1", H2: "h2", H3: "h3", H4: "h4", H5: "h5" };
+function edCurBlock() {
+  const sel = window.getSelection(); if (!sel.rangeCount) return null;
+  let n = sel.anchorNode; if (!n || !edDoc().contains(n)) return null;
+  if (n.nodeType === 3) n = n.parentElement;
+  return n.closest("h1,h2,h3,h4,h5,p,li,div") ;
+}
+function edSyncStyle() {
+  const b = edCurBlock(), selEl = $("ed-style"), lvl = $("ed-lvl");
+  if (!b || !edDoc().contains(b)) { lvl.hidden = true; return; }
+  const sel = window.getSelection(); if (sel.rangeCount) ED.lastRange = sel.getRangeAt(0).cloneRange();
+  selEl.value = ED_STYLE[b.tagName] || "p";
+  if (/^H[1-5]$/.test(b.tagName)) {
+    const body = edDoc().parentElement, br = body.getBoundingClientRect(), hr = b.getBoundingClientRect();
+    lvl.textContent = b.tagName; lvl.hidden = false;
+    lvl.style.top = (hr.top - br.top + Math.max(0, (hr.height > 40 ? 6 : (hr.height - 20) / 2))) + "px";
+    lvl.style.left = (edDoc().getBoundingClientRect().left - br.left + 6) + "px";
+  } else lvl.hidden = true;
+}
 function edCmd(cmd, val) { edDoc().focus(); document.execCommand(cmd, false, val); edDoc().dispatchEvent(new Event("input")); }
 function edHidePop() { $("ed-pop").hidden = true; ED.pop = null; }
 function bindEditor() {
@@ -1492,6 +1519,12 @@ function bindEditor() {
   });
   $("ed-pop").querySelectorAll("[data-act]").forEach(b => b.onmousedown = (e) => { e.preventDefault(); if (!ED.pop) return; edResolve(ED.pop, b.dataset.act === "accept"); edHidePop(); edSave(); edRefresh(); });
   document.querySelectorAll("#ed-toolbar [data-cmd]").forEach(b => b.onmousedown = (e) => { e.preventDefault(); const [c, v] = b.dataset.cmd.split(":"); edCmd(c, v ? "<" + v + ">" : undefined); });
+  document.addEventListener("selectionchange", () => { if (!$("view-editor").hidden) edSyncStyle(); });
+  $("ed-style").onchange = () => {
+    const v = $("ed-style").value; doc.focus();
+    if (ED.lastRange) { const s = window.getSelection(); s.removeAllRanges(); s.addRange(ED.lastRange); }
+    edCmd("formatBlock", "<" + v + ">"); edSyncStyle(); edToc();
+  };
   $("ed-link").onmousedown = (e) => {
     e.preventDefault(); const sel = window.getSelection();
     if (!sel.rangeCount || sel.isCollapsed || !doc.contains(sel.anchorNode)) { toast("Select the words to link first."); return; }
@@ -1542,6 +1575,7 @@ function init() {
   $("d-published").onchange = () => { if (isOld($("d-published").value)) $("d-refresh").checked = true; };
   $("run-btn").onclick = runReview;
   bindEditor();
+  { const hd = document.querySelector("header.top"); const setTop = () => { if (hd) document.documentElement.style.setProperty("--ed-top", hd.offsetHeight + "px"); }; setTop(); window.addEventListener("resize", setTop); }
   ["d-url", "d-refresh"].forEach(id => $(id).addEventListener("change", () => renderCost()));
   bindSettings(); renderSettings();
   showTab(location.hash.slice(1) || (settingsReady() ? "content" : "settings"));

@@ -297,6 +297,33 @@ input[type="password"] { background: var(--bg); border: 1px solid var(--line); b
 .ed-toc-i.new::after { content: " ●"; color: var(--good); font-size: 9px; vertical-align: 2px; }
 .ed-body .ed-doc { padding: 32px 44px 56px; }
 @media (max-width: 900px) { .ed-body { grid-template-columns: 1fr; } .ed-toc { display: none; } }
+.ed-body { position: relative; }
+.ed-toolbar .ed-style { width: auto; flex: none; margin: 0; }
+.ed-style { font: inherit; font-size: 13px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: inherit; min-width: 130px; }
+.ed-lvl { position: absolute; z-index: 2; font-size: 10.5px; font-weight: 700; color: var(--accent); background: var(--accent-soft); border-radius: 4px; padding: 2px 5px; pointer-events: none; }
+.ed-tag { display: inline-block; font-size: 9.5px; font-weight: 700; color: var(--muted); border: 1px solid var(--line); border-radius: 3px; padding: 0 3px; margin-right: 6px; vertical-align: 1px; }
+.ed-toc-i.on .ed-tag { color: var(--accent); border-color: currentColor; }
+.ed-toc-i.lv3 { padding-left: 18px; } .ed-toc-i.lv4 { padding-left: 30px; font-size: 12.5px; color: var(--muted); } .ed-toc-i.lv5 { padding-left: 42px; font-size: 12px; color: var(--muted); }
+.ed-doc h5 { font-size: 15.5px; margin: 18px 0 6px; }
+/* ---- section menu on the left, on every tab ---- */
+main.has-side { padding-left: 262px; }
+.side { position: fixed; z-index: 10; top: calc(var(--ed-top, 112px) + 18px); left: max(20px, calc((100vw - 1500px) / 2 + 20px)); width: 226px; max-height: calc(100vh - var(--ed-top, 112px) - 36px); overflow-y: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px 8px; }
+.side-h { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 2px 8px 4px; }
+.side-t { font-size: 12.5px; color: var(--muted); margin: 0 8px 10px; line-height: 1.35; }
+.side-nav { display: grid; gap: 2px; }
+.side-nav button { display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%; text-align: left; border: 0; background: none; font: inherit; font-size: 13.5px; line-height: 1.3; padding: 7px 8px; border-radius: 7px; cursor: pointer; color: var(--ink); }
+.side-nav button:hover { background: var(--bg); }
+.side-nav button[aria-current="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.side-nav .b { flex: none; font-size: 11.5px; font-weight: 600; color: var(--muted); min-width: 20px; text-align: center; }
+.side-nav .b.hi { color: #fff; background: var(--accent); border-radius: 999px; padding: 1px 7px; }
+.side-nav .all { margin-top: 6px; border-top: 1px solid var(--line); border-radius: 0 0 7px 7px; color: var(--muted); }
+.side-note { font-size: 11.5px; color: var(--muted); margin: 10px 8px 2px; }
+@media (max-width: 960px) {
+  main.has-side { padding-left: 20px; }
+  .side { position: static; width: auto; max-height: none; }
+  .side-nav { display: flex; flex-wrap: wrap; }
+  .side-nav button { width: auto; }
+}
 .fixbtn { margin-top: 8px; }
 .fixbtn.done { color: var(--good); border-color: var(--good); }
 </style>
@@ -325,6 +352,7 @@ input[type="password"] { background: var(--bg); border: 1px solid var(--line); b
 </header>
 
 <main>
+  <aside id="side" class="side" hidden></aside>
   <div class="notice" id="page-notice" hidden></div>
   <div class="notice warn" id="settings-cta" hidden><p>Add your Moz API token, Claude API key, model and site domain to start.</p><a class="btn primary" href="#settings">Open Settings</a></div>
 
@@ -431,11 +459,10 @@ input[type="password"] { background: var(--bg); border: 1px solid var(--line); b
       </div>
       <div class="panel ed-panel">
         <div class="ed-toolbar" id="ed-toolbar" role="toolbar" aria-label="Formatting">
+          <select id="ed-style" class="ed-style" aria-label="Text style" title="Text style of the line your cursor is on"><option value="p">Normal text</option><option value="h1">Title (H1)</option><option value="h2">Heading 2</option><option value="h3">Heading 3</option><option value="h4">Heading 4</option><option value="h5">Heading 5</option></select>
+          <span class="ed-sep"></span>
           <button type="button" data-cmd="bold" title="Bold"><b>B</b></button>
           <button type="button" data-cmd="italic" title="Italic"><i>I</i></button>
-          <button type="button" data-cmd="formatBlock:h2" title="Heading 2">H2</button>
-          <button type="button" data-cmd="formatBlock:h3" title="Heading 3">H3</button>
-          <button type="button" data-cmd="formatBlock:p" title="Paragraph">¶</button>
           <button type="button" data-cmd="insertUnorderedList" title="Bulleted list">• List</button>
           <button type="button" id="ed-link" title="Link the selected words">Link</button>
           <button type="button" data-cmd="unlink" title="Remove link">Unlink</button>
@@ -447,6 +474,7 @@ input[type="password"] { background: var(--bg); border: 1px solid var(--line); b
         <div class="ed-body">
           <nav class="ed-toc" aria-label="Outline"><div class="ed-toc-h">Outline</div><div id="ed-toc-list"></div></nav>
           <div id="ed-doc" class="ed-doc" contenteditable="true" spellcheck="true" aria-label="Draft editor"></div>
+          <span id="ed-lvl" class="ed-lvl" hidden></span>
         </div>
         <div id="ed-pop" class="ed-pop" hidden><button type="button" data-act="accept">✓ Accept</button><button type="button" data-act="reject">✗ Reject</button></div>
       </div>
