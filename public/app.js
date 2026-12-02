@@ -11,7 +11,7 @@ const TYPE_LABEL = {};
 const GROUPS = [
   { id: "value", title: "Competitive gap analysis", q: "What do the top 10 cover, have you covered it, and what can only you add?", factors: { gap_topics: "What the top 10 cover", gap_missed: "What they missed", asset: "Net-new asset ideas" } },
   { id: "trust", title: "Evidence and trust", q: "Can a reader (and an AI system) trust and verify it?", factors: { evidence: "Evidence for claims", specificity: "Specific, direct claims", freshness: "Accuracy and freshness", tone: "Helpful, not promotional", author: "Author experience in the text" } },
-  { id: "answer", title: "Satisfying search intent", q: "Does it give searchers what they came for, fast?", factors: { front_load: "Answer up front", followups: "Follow-up questions", intent_format: "Format matches intent", done_test: "The 'done' test" } },
+  { id: "answer", title: "Satisfying search intent", q: "Does it give searchers what they came for, fast?", factors: { front_load: "Answer up front", followups: "Follow-up questions", intent_format: "Format matches intent", done_test: "Actionable advice" } },
   { id: "passages", title: "Passages AI can quote", q: "Could each section be lifted into an answer on its own?", factors: { self_contained: "Self-contained sections", headings: "Descriptive headings", naming: "Consistent naming" } },
   { id: "reading", title: "Reading experience", q: "If someone landed on this cold, how easy would it be to read?", factors: { ease: "Ease of reading", visuals: "Images and alt text", scannability: "Scannability" } },
   { id: "connect", title: "Linking suggestions", q: "Links from this post, links to it from existing pages on your site, and overlap with what you already have.", factors: { internal_links: "Internal links", overlap: "Overlap with existing pages" } },
@@ -31,7 +31,7 @@ const FACTOR_HELP = {
   front_load: "The answer the reader came for appears in the first lines, not buried.",
   followups: "The follow-up questions searchers (and AI fan-out) ask: People Also Ask and Moz suggestions.",
   intent_format: "Steps for how-tos, tables for comparisons, a crisp definition for 'what is'.",
-  done_test: "Will the reader need to search again? Is there a clear next step?",
+  done_test: "Can the reader act on it without searching again? Clear steps, specifics and a next step.",
   self_contained: "Each section makes sense when quoted alone: no 'as mentioned above'.",
   headings: "Headings say what the section answers.",
   naming: "Tools, people and concepts named the same way throughout; terms defined on first use.",
