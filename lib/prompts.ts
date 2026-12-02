@@ -137,7 +137,7 @@ Factors (use these exact ids):
 - front_load: does the answer the reader came for appear in the first lines (title, intro, first lines of each section)? AI systems cite the top of pages most. Flag long throat-clearing intros.
 - followups: which follow-up questions (list below, from Moz People Also Ask, Moz keyword suggestions and fan-out searches) the draft answers, partly answers or misses. Ignore off-topic candidates.
 - intent_format: given the search intent, content type and how the ranking pages are structured (outlines below), is the format right (steps for how-to, tables for comparisons, a crisp definition near the top for "what is", examples for concepts)?
-- done_test: will the reader need to search again? Is there a clear next step?
+- done_test (shown to the writer as "Actionable advice"): can the reader act on this without searching again? Flag advice that says what to do but not how (missing steps, settings, examples or tools), and endings with no clear next step.
 - self_contained: sections that only make sense with surrounding context ("as mentioned above", undefined references). Do NOT ask for artificially short chunks.
 - headings: headings that don't say what the section answers.
 - naming: tools, people, concepts named inconsistently; terms not defined on first use.
